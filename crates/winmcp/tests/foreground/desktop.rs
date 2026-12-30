@@ -142,7 +142,19 @@ async fn set_a_wallpaper_and_undo() {
         .await;
     assert!(!undone.error, "{}", undone.text());
     let back = scene(&server).await;
-    assert_eq!(back["monitors"][0]["wallpaper"], old, "{}", undone.text());
+    let now = &back["monitors"][0]["wallpaper"];
+    match old.as_str() {
+        // the original is gone: the undo shows the copy it kept
+        Some(path) if !std::path::Path::new(path).is_file() => {
+            let now = now.as_str().unwrap_or_default();
+            assert!(
+                now.contains(r"WinMCP\history\images"),
+                "{now}: {}",
+                undone.text()
+            );
+        }
+        _ => assert_eq!(*now, old, "{}", undone.text()),
+    }
     assert_eq!(back["wallpaper"], before["wallpaper"]);
     let _ = std::fs::remove_dir_all(dir);
 }

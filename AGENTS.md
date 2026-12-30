@@ -22,6 +22,8 @@ When you add the `ort` crate, set `default-features = false` and point it at `.t
 
 - Do not hand-roll what a maintained crate already does. Use the crate.
 - Use the latest version of a crate. Its API may differ from what you remember, so read its current docs on docs.rs before you write code against it.
+- Change dependencies with the cargo CLI (`cargo add`, `cargo remove`), not by editing `Cargo.toml` by hand.
+- Start new structure from a template, not from memory: `cargo new` for a crate, and the upstream template or examples for a framework such as Slint or rmcp.
 
 ## Commits
 

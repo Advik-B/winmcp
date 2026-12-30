@@ -6,6 +6,7 @@
 mod audit;
 mod capabilities;
 mod gate;
+pub mod handoff;
 mod kill;
 mod ports;
 mod session;
@@ -16,6 +17,7 @@ pub use gate::{PROMPT_TIMEOUT, Refusal};
 pub use kill::KillSwitch;
 pub use ports::{ApprovalRequest, Approver, Decision, DenyAll, NoShields, Shields};
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use winmcp_core::{AuditEntry, CapabilityId, Outcome};
@@ -30,6 +32,8 @@ pub struct Broker {
     shields: OnceLock<Arc<dyn Shields>>,
     session: session::Session,
     prompt_lock: tokio::sync::Mutex<()>,
+    /// False until the handoff thread holds Win+Shift+Esc.
+    pub kill_switch_ready: AtomicBool,
 }
 
 impl Broker {
@@ -41,6 +45,7 @@ impl Broker {
             shields: OnceLock::new(),
             session: Default::default(),
             prompt_lock: Default::default(),
+            kill_switch_ready: AtomicBool::new(false),
         }
     }
 

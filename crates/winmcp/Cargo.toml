@@ -5,6 +5,14 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+winmcp-broker = { version = "0.1.0", path = "../winmcp-broker" }
+winmcp-mcp = { version = "0.1.0", path = "../winmcp-mcp" }
+winmcp-ui = { version = "0.1.0", path = "../winmcp-ui" }
 
 [lints]
 workspace = true

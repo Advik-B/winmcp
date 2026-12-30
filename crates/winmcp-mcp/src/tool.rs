@@ -8,8 +8,10 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use winmcp_broker::{Broker, Refusal};
 use winmcp_core::{CapabilityId, Outcome};
 use winmcp_world::frame::FrameError;
+use winmcp_world::history::HistoryError;
 use winmcp_world::inventory::InventoryError;
 use winmcp_world::map::MapError;
+use winmcp_world::scene::SceneError;
 use winmcp_world::uia::UiaError;
 
 /// A hung app can block UIA or WGC for good. The blocking thread then leaks,
@@ -31,7 +33,14 @@ pub enum ToolError {
     #[error(transparent)]
     Map(#[from] MapError),
     #[error(transparent)]
+    Scene(#[from] SceneError),
+    #[error(transparent)]
+    History(#[from] HistoryError),
+    #[error(transparent)]
     Refused(#[from] Refusal),
+    /// A change that failed part way, saying what it did first.
+    #[error("{0}")]
+    Partial(String),
     #[error("{0}")]
     BadArgs(String),
     #[error("the call took longer than {0:?}. The app may be hung")]

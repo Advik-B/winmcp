@@ -2,16 +2,22 @@
 //! the whitepaper.
 //!
 //! Windows has no write API for these, so this writes the per-user values that
-//! Settings itself writes, all in one registry transaction, and then
-//! broadcasts WM_SETTINGCHANGE "ImmersiveColorSet" so open apps redraw.
+//! Settings itself writes, and then broadcasts WM_SETTINGCHANGE
+//! "ImmersiveColorSet" and WM_THEMECHANGED so open apps redraw, as PowerToys'
+//! Light Switch does.
+//!
+//! The writes are plain, not in a registry transaction: apps watch the
+//! Personalize key, and a transacted write did not reach them, though DWM
+//! took the accent. So a change is made all or nothing by hand: when a write
+//! fails, the values before it are put back from the snapshot.
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE, WM_THEMECHANGED,
 };
 use windows::core::HSTRING;
-use windows_registry::{CURRENT_USER, Key, Transaction, Type};
+use windows_registry::{CURRENT_USER, Type};
 use winmcp_core::{Theme, ThemeMode};
 
 use super::SceneError;
@@ -156,17 +162,6 @@ fn snapshot() -> ThemeBefore {
     ThemeBefore { values }
 }
 
-fn open(tx: &Transaction, path: &str) -> Result<Key, SceneError> {
-    CURRENT_USER
-        .options()
-        .read()
-        .write()
-        .create()
-        .transaction(tx)
-        .open(path)
-        .map_err(err(path))
-}
-
 /// The 32 bytes of AccentPalette: seven shades and the last entry, each as
 /// R, G, B and a zero.
 fn palette_bytes(accent: Rgb, last: [u8; 4]) -> Vec<u8> {
@@ -178,98 +173,114 @@ fn palette_bytes(accent: Rgb, last: [u8; 4]) -> Vec<u8> {
     out
 }
 
-/// Applies the plan in one transaction and tells open apps. Returns the
-/// state it replaced.
-pub fn apply(plan: &ThemePlan) -> Result<ThemeBefore, SceneError> {
-    let before = snapshot();
-    let tx = Transaction::new().map_err(err("Transaction"))?;
-    let personalize = open(&tx, PERSONALIZE)?;
-    let dwm = open(&tx, DWM)?;
-    let accent = open(&tx, ACCENT)?;
-    let desktop = open(&tx, DESKTOP)?;
-    let light = |m: ThemeMode| u32::from(m == ThemeMode::Light);
+/// One registry write. None removes the value.
+type Write = (&'static str, &'static str, Option<RegValue>);
 
+/// The writes that make `plan` true. `old_palette` is the AccentPalette now,
+/// whose last entry a new palette keeps.
+fn writes(plan: &ThemePlan, old_palette: Option<&[u8]>) -> Vec<Write> {
+    let u32_of = |v: u32| Some(RegValue::U32(v));
+    let light = |m: ThemeMode| u32_of(u32::from(m == ThemeMode::Light));
+    let mut out: Vec<Write> = Vec::new();
     if let Some(m) = plan.apps {
-        personalize
-            .set_u32("AppsUseLightTheme", light(m))
-            .map_err(err("AppsUseLightTheme"))?;
+        out.push((PERSONALIZE, "AppsUseLightTheme", light(m)));
     }
     if let Some(m) = plan.system {
-        personalize
-            .set_u32("SystemUsesLightTheme", light(m))
-            .map_err(err("SystemUsesLightTheme"))?;
+        out.push((PERSONALIZE, "SystemUsesLightTheme", light(m)));
     }
     if let Some(on) = plan.accent_on_taskbar {
-        personalize
-            .set_u32("ColorPrevalence", on.into())
-            .map_err(err("ColorPrevalence"))?;
+        out.push((PERSONALIZE, "ColorPrevalence", u32_of(on.into())));
     }
     if let Some(on) = plan.accent_on_title_bars {
-        dwm.set_u32("ColorPrevalence", on.into())
-            .map_err(err("ColorPrevalence"))?;
+        out.push((DWM, "ColorPrevalence", u32_of(on.into())));
     }
     match plan.accent {
         Some(Accent::Colour(c)) => {
-            let last = accent
-                .get_bytes("AccentPalette")
-                .ok()
+            let last = old_palette
                 .filter(|b| b.len() == 32)
                 .map(|b| [b[28], b[29], b[30], b[31]])
                 .unwrap_or(PALETTE_LAST);
             let palette = palette_bytes(c, last);
             let start = [palette[16], palette[17], palette[18]];
-            accent
-                .set_bytes("AccentPalette", Type::Bytes, &palette)
-                .map_err(err("AccentPalette"))?;
-            accent
-                .set_u32("AccentColorMenu", abgr(c))
-                .map_err(err("AccentColorMenu"))?;
-            accent
-                .set_u32("StartColorMenu", abgr(start))
-                .map_err(err("StartColorMenu"))?;
-            dwm.set_u32("AccentColor", abgr(c))
-                .map_err(err("AccentColor"))?;
-            dwm.set_u32("ColorizationColor", argb(c, COLORIZATION_ALPHA))
-                .map_err(err("ColorizationColor"))?;
-            dwm.set_u32("ColorizationAfterglow", argb(c, COLORIZATION_ALPHA))
-                .map_err(err("ColorizationAfterglow"))?;
-            // or Windows would pick its own over this one
-            desktop
-                .set_u32("AutoColorization", 0)
-                .map_err(err("AutoColorization"))?;
+            out.extend([
+                (ACCENT, "AccentPalette", Some(RegValue::Bytes(palette))),
+                (ACCENT, "AccentColorMenu", u32_of(abgr(c))),
+                (ACCENT, "StartColorMenu", u32_of(abgr(start))),
+                (DWM, "AccentColor", u32_of(abgr(c))),
+                (
+                    DWM,
+                    "ColorizationColor",
+                    u32_of(argb(c, COLORIZATION_ALPHA)),
+                ),
+                (
+                    DWM,
+                    "ColorizationAfterglow",
+                    u32_of(argb(c, COLORIZATION_ALPHA)),
+                ),
+                // or Windows would pick its own over this one
+                (DESKTOP, "AutoColorization", u32_of(0)),
+            ]);
         }
-        Some(Accent::Automatic) => {
-            desktop
-                .set_u32("AutoColorization", 1)
-                .map_err(err("AutoColorization"))?;
-        }
+        Some(Accent::Automatic) => out.push((DESKTOP, "AutoColorization", u32_of(1))),
         None => {}
     }
-    tx.commit().map_err(err("commit"))?;
+    out
+}
+
+fn write_one(key: &str, name: &str, value: Option<&RegValue>) -> Result<(), SceneError> {
+    let k = CURRENT_USER.create(key).map_err(err(key))?;
+    match value {
+        Some(RegValue::U32(v)) => k.set_u32(name, *v),
+        Some(RegValue::Bytes(b)) => k.set_bytes(name, Type::Bytes, b),
+        // a value that is already missing is fine
+        None => k.remove_value(name).or(Ok(())),
+    }
+    .map_err(err(name))
+}
+
+/// Puts every value of the snapshot back, as far as it can.
+fn put_back(before: &ThemeBefore) -> Result<(), SceneError> {
+    let mut first_error = None;
+    for saved in &before.values {
+        if let Err(e) = write_one(&saved.key, &saved.name, saved.value.as_ref()) {
+            first_error.get_or_insert(e);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// Applies the plan and tells open apps. Returns the state it replaced. When
+/// a write fails, the values are put back and nothing changes.
+pub fn apply(plan: &ThemePlan) -> Result<ThemeBefore, SceneError> {
+    let before = snapshot();
+    let old_palette = before
+        .values
+        .iter()
+        .find(|v| v.name == "AccentPalette")
+        .and_then(|v| match &v.value {
+            Some(RegValue::Bytes(b)) => Some(b.as_slice()),
+            _ => None,
+        });
+    for (key, name, value) in writes(plan, old_palette) {
+        if let Err(e) = write_one(key, name, value.as_ref()) {
+            let _ = put_back(&before);
+            broadcast();
+            return Err(e);
+        }
+    }
     broadcast();
     Ok(before)
 }
 
-/// Puts every value back as it was, in one transaction.
+/// Puts every value back as it was.
 pub fn restore(before: &ThemeBefore) -> Result<(), SceneError> {
-    let tx = Transaction::new().map_err(err("Transaction"))?;
-    for saved in &before.values {
-        let key = open(&tx, &saved.key)?;
-        match &saved.value {
-            Some(RegValue::U32(v)) => key.set_u32(&saved.name, *v),
-            Some(RegValue::Bytes(b)) => key.set_bytes(&saved.name, Type::Bytes, b),
-            // it did not exist before; a missing value is fine
-            None => key.remove_value(&saved.name).or(Ok(())),
-        }
-        .map_err(err(&saved.name))?;
-    }
-    tx.commit().map_err(err("commit"))?;
+    let res = put_back(before);
     broadcast();
-    Ok(())
+    res
 }
 
-/// Tells every top-level window that the colours changed. An app that hangs
-/// is skipped after a moment.
+/// Tells every top-level window that the colours changed, the way PowerToys'
+/// Light Switch does. An app that hangs is skipped after a moment.
 fn broadcast() {
     let what = HSTRING::from("ImmersiveColorSet");
     unsafe {
@@ -278,6 +289,15 @@ fn broadcast() {
             WM_SETTINGCHANGE,
             WPARAM(0),
             LPARAM(what.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            2000,
+            None,
+        );
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_THEMECHANGED,
+            WPARAM(0),
+            LPARAM(0),
             SMTO_ABORTIFHUNG,
             2000,
             None,
@@ -306,6 +326,68 @@ mod tests {
         assert_eq!(&p[12..16], &[0x00, 0x78, 0xd4, 0x00]);
         assert_eq!(&p[28..], &PALETTE_LAST);
         assert!(p.chunks(4).all(|c| c[3] == 0));
+    }
+
+    #[test]
+    fn writes_only_what_the_plan_names() {
+        let modes = ThemePlan {
+            apps: Some(ThemeMode::Dark),
+            system: Some(ThemeMode::Light),
+            ..ThemePlan::default()
+        };
+        assert_eq!(
+            writes(&modes, None),
+            vec![
+                (PERSONALIZE, "AppsUseLightTheme", Some(RegValue::U32(0))),
+                (PERSONALIZE, "SystemUsesLightTheme", Some(RegValue::U32(1))),
+            ]
+        );
+        let auto = ThemePlan {
+            accent: Some(Accent::Automatic),
+            ..ThemePlan::default()
+        };
+        assert_eq!(
+            writes(&auto, None),
+            vec![(DESKTOP, "AutoColorization", Some(RegValue::U32(1)))]
+        );
+        assert!(writes(&ThemePlan::default(), None).is_empty());
+    }
+
+    #[test]
+    fn an_exact_accent_writes_every_place_and_turns_off_automatic() {
+        let red = [0xc4, 0x2b, 0x1c];
+        let mut old = vec![0u8; 32];
+        old[28..].copy_from_slice(&[1, 2, 3, 0]);
+        let plan = ThemePlan {
+            accent: Some(Accent::Colour(red)),
+            ..ThemePlan::default()
+        };
+        let w = writes(&plan, Some(&old));
+        let get = |key, name| {
+            w.iter()
+                .find(|(k, n, _)| *k == key && *n == name)
+                .and_then(|(_, _, v)| v.clone())
+        };
+        assert_eq!(get(DWM, "AccentColor"), Some(RegValue::U32(abgr(red))));
+        assert_eq!(
+            get(ACCENT, "AccentColorMenu"),
+            Some(RegValue::U32(abgr(red)))
+        );
+        assert_eq!(get(DESKTOP, "AutoColorization"), Some(RegValue::U32(0)));
+        let Some(RegValue::Bytes(p)) = get(ACCENT, "AccentPalette") else {
+            panic!("no palette")
+        };
+        // the last entry stays as Windows had it
+        assert_eq!(&p[28..], &[1, 2, 3, 0]);
+        let shade4 = [p[16], p[17], p[18]];
+        assert_eq!(
+            get(ACCENT, "StartColorMenu"),
+            Some(RegValue::U32(abgr(shade4)))
+        );
+        // every value written is one the snapshot saves
+        for (k, n, _) in &w {
+            assert!(VALUES.contains(&(*k, *n)), "{k} {n} is not in the snapshot");
+        }
     }
 
     #[test]

@@ -119,19 +119,31 @@ pub fn grab(hwnd: HWND) -> Result<RgbaImage, FrameError> {
     }
 }
 
+pub struct Png {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Image pixels per frame pixel.
+    pub scale: f32,
+}
+
 /// Shrinks the image so its longest edge is at most `max_edge`, and encodes
-/// it as PNG. Also returns the scale: image pixels per frame pixel.
-pub fn encode_png(img: &RgbaImage, max_edge: u32) -> Result<(Vec<u8>, f32), FrameError> {
-    let (w, h) = fit(img.width(), img.height(), max_edge);
-    let scale = w as f32 / img.width().max(1) as f32;
+/// it as PNG.
+pub fn encode_png(img: &RgbaImage, max_edge: u32) -> Result<Png, FrameError> {
+    let (width, height) = fit(img.width(), img.height(), max_edge);
     let mut out = Cursor::new(Vec::new());
-    if (w, h) == img.dimensions() {
+    if (width, height) == img.dimensions() {
         img.write_to(&mut out, ImageFormat::Png)?;
     } else {
-        image::imageops::resize(img, w, h, FilterType::Lanczos3)
+        image::imageops::resize(img, width, height, FilterType::Lanczos3)
             .write_to(&mut out, ImageFormat::Png)?;
     }
-    Ok((out.into_inner(), scale))
+    Ok(Png {
+        bytes: out.into_inner(),
+        width,
+        height,
+        scale: width as f32 / img.width().max(1) as f32,
+    })
 }
 
 fn fit(w: u32, h: u32, max_edge: u32) -> (u32, u32) {
@@ -164,13 +176,14 @@ mod tests {
     #[test]
     fn encode_reports_the_scale() {
         let img = RgbaImage::from_pixel(3136, 100, image::Rgba([255, 0, 255, 255]));
-        let (png, scale) = encode_png(&img, 1568).unwrap();
-        assert_eq!(scale, 0.5);
-        let back = image::load_from_memory(&png).unwrap();
+        let png = encode_png(&img, 1568).unwrap();
+        assert_eq!(png.scale, 0.5);
+        assert_eq!((png.width, png.height), (1568, 50));
+        let back = image::load_from_memory(&png.bytes).unwrap();
         assert_eq!((back.width(), back.height()), (1568, 50));
 
         let small = RgbaImage::new(10, 10);
-        assert_eq!(encode_png(&small, 1568).unwrap().1, 1.0);
+        assert_eq!(encode_png(&small, 1568).unwrap().scale, 1.0);
     }
 
     #[test]

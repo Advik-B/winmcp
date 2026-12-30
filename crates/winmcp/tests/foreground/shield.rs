@@ -5,7 +5,8 @@ use serde_json::json;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_HWNDPREV, GetWindow, GetWindowRect, IsWindowVisible, PostMessageW, WM_LBUTTONDOWN,
+    GW_HWNDPREV, GetClassNameW, GetWindow, GetWindowRect, IsWindowVisible, PostMessageW,
+    WM_LBUTTONDOWN,
 };
 
 use crate::eventually;
@@ -35,8 +36,43 @@ async fn shielded(server: &InProc, win: &TestWindow) -> HWND {
     HWND(shield.unwrap() as *mut _)
 }
 
+/// The nearest visible window above `h`. Z-order also holds hidden windows,
+/// such as each process's IME windows, which cover nothing.
 fn above(h: HWND) -> Option<HWND> {
-    unsafe { GetWindow(h, GW_HWNDPREV) }.ok()
+    let mut cur = h;
+    loop {
+        cur = unsafe { GetWindow(cur, GW_HWNDPREV) }.ok()?;
+        if cur.0.is_null() {
+            return None;
+        }
+        if visible(cur) {
+            return Some(cur);
+        }
+    }
+}
+
+/// The windows above `h`, nearest first, for failure messages.
+fn stack_above(h: HWND, names: &[(HWND, &str)]) -> String {
+    let mut out = Vec::new();
+    let mut cur = h;
+    for _ in 0..4 {
+        let Some(up) = above(cur) else { break };
+        let name = names.iter().find(|(w, _)| *w == up).map_or_else(
+            || {
+                let mut buf = [0u16; 128];
+                let n = unsafe { GetClassNameW(up, &mut buf) }.max(0) as usize;
+                format!(
+                    "{:#x} ({})",
+                    up.0 as usize,
+                    String::from_utf16_lossy(&buf[..n])
+                )
+            },
+            |(_, n)| n.to_string(),
+        );
+        out.push(name);
+        cur = up;
+    }
+    format!("above the target: {}", out.join(", then "))
 }
 
 fn visible(h: HWND) -> bool {
@@ -91,9 +127,18 @@ async fn shield_tracks_its_target() {
     // another window on top covers the shield too
     let cover = TestWindow::open("WinMCP shield test cover", GREEN, Controls::NONE);
     cover.raise();
-    eventually(5, "cover, shield, target from the top", || {
-        above(target) == Some(shield) && above(shield) == Some(cover.handle())
-    });
+    let names = [(shield, "shield"), (cover.handle(), "cover")];
+    let ok = || above(target) == Some(shield) && above(shield) == Some(cover.handle());
+    let mut tries = 0;
+    while !ok() && tries < 100 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        tries += 1;
+    }
+    assert!(
+        ok(),
+        "want cover, shield, target; {}",
+        stack_above(target, &names)
+    );
 
     // the target back on top takes its shield with it
     win.raise();

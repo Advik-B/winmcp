@@ -1,23 +1,34 @@
 //! Plain Win32 windows that the foreground tests own, so they never touch
 //! the person's own windows.
+//!
+//! Each window lives in a child process: the test binary runs itself with
+//! only the `window_host` test. WinMCP never acts on windows of its own
+//! process, and the in-process tests run WinMCP in the test process.
 
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW,
-    DispatchMessageW, GetMessageW, GetWindowTextW, HMENU, HWND_TOP, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
-    ShowWindow, TranslateMessage, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WNDCLASSW,
+    DispatchMessageW, GetMessageW, HMENU, HWND_TOP, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
+    TranslateMessage, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETTEXT, WNDCLASSW,
     WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{HSTRING, PCWSTR, w};
@@ -27,11 +38,11 @@ pub const GREEN: [u8; 3] = [0, 160, 0];
 
 const BUTTON_ID: usize = 101;
 
-/// Presses of any test window's button in this process.
-pub static CLICKS: AtomicUsize = AtomicUsize::new(0);
+/// Tells the host which window to open.
+const SPEC: &str = "WINMCP_TEST_WINDOW";
 
 /// Which controls a test window gets.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Controls {
     /// A push button labelled "Press me".
     pub button: bool,
@@ -54,37 +65,62 @@ impl Controls {
     };
 }
 
-/// A top-level window filled with one colour, with its own message pump. It
+/// A top-level window filled with one colour, in its own process. It
 /// closes on drop.
 pub struct TestWindow {
     pub hwnd: isize,
     pub checkbox: isize,
     pub edit: isize,
-    pump: Option<JoinHandle<()>>,
+    clicks: Arc<AtomicUsize>,
+    host: Child,
 }
 
 impl TestWindow {
     /// Opens the window without activating it, so the person's foreground
     /// window keeps focus.
     pub fn open(title: &str, rgb: [u8; 3], controls: Controls) -> Self {
-        let title = HSTRING::from(title);
-        let (tx, rx) = mpsc::channel();
-        let pump = std::thread::spawn(move || unsafe {
-            let made = create(&title, rgb, controls);
-            tx.send(made).unwrap();
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+        let spec = json!({ "title": title, "rgb": rgb, "controls": controls });
+        let mut host = Command::new(std::env::current_exe().unwrap())
+            .args(["window_host", "--exact", "--ignored", "--nocapture"])
+            .env(SPEC, spec.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("could not start the window host");
+        let mut lines = BufReader::new(host.stdout.take().unwrap()).lines();
+        let (hwnd, checkbox, edit) = loop {
+            let line = lines
+                .next()
+                .and_then(Result::ok)
+                .expect("the window host died before its window opened");
+            // libtest prints its own lines too
+            if let Some(rest) = line.strip_prefix("HWND ") {
+                let n: Vec<isize> = rest.split(' ').map(|x| x.parse().unwrap()).collect();
+                break (n[0], n[1], n[2]);
+            }
+        };
+        let clicks = Arc::new(AtomicUsize::new(0));
+        let counter = clicks.clone();
+        std::thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                if line == "CLICK" {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
             }
         });
-        let (hwnd, checkbox, edit) = rx.recv().expect("the test window thread died");
         Self {
             hwnd,
             checkbox,
             edit,
-            pump: Some(pump),
+            clicks,
+            host,
         }
+    }
+
+    /// How often the button was pressed.
+    pub fn clicks(&self) -> usize {
+        self.clicks.load(Ordering::SeqCst)
     }
 
     pub fn id(&self) -> String {
@@ -145,9 +181,18 @@ impl TestWindow {
     }
 
     pub fn edit_text(&self) -> String {
+        // GetWindowTextW does not read controls of another process, but
+        // Windows carries WM_GETTEXT across
         let mut buf = [0u16; 256];
-        let n = unsafe { GetWindowTextW(HWND(self.edit as *mut _), &mut buf) } as usize;
-        String::from_utf16_lossy(&buf[..n])
+        let n = unsafe {
+            SendMessageW(
+                HWND(self.edit as *mut _),
+                WM_GETTEXT,
+                Some(WPARAM(buf.len())),
+                Some(LPARAM(buf.as_mut_ptr() as isize)),
+            )
+        };
+        String::from_utf16_lossy(&buf[..n.0 as usize])
     }
 
     pub fn checked(&self) -> bool {
@@ -158,9 +203,47 @@ impl TestWindow {
 
 impl Drop for TestWindow {
     fn drop(&mut self) {
-        let _ = unsafe { PostMessageW(Some(self.handle()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-        if let Some(pump) = self.pump.take() {
-            let _ = pump.join();
+        // closing its stdin tells the host to close the window and exit
+        drop(self.host.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = self.host.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.host.kill();
+        let _ = self.host.wait();
+    }
+}
+
+/// The body of the `window_host` test: opens the window that the parent
+/// test asked for, reports it, and pumps messages until stdin closes.
+pub fn host() {
+    let Ok(spec) = std::env::var(SPEC) else {
+        // run on its own, as itest would: nothing to host
+        return;
+    };
+    let spec: serde_json::Value = serde_json::from_str(&spec).unwrap();
+    let title = HSTRING::from(spec["title"].as_str().unwrap());
+    let rgb: [u8; 3] = serde_json::from_value(spec["rgb"].clone()).unwrap();
+    let controls: Controls = serde_json::from_value(spec["controls"].clone()).unwrap();
+
+    // physical pixels, like winmcp.exe
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let (hwnd, checkbox, edit) = unsafe { create(&title, rgb, controls) };
+    println!("HWND {hwnd} {checkbox} {edit}");
+    let _ = std::io::stdout().flush();
+
+    std::thread::spawn(move || {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    });
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
 }
@@ -269,7 +352,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let id = wp.0 & 0xffff;
             let code = (wp.0 >> 16) & 0xffff;
             if id == BUTTON_ID && code == BN_CLICKED as usize {
-                CLICKS.fetch_add(1, Ordering::SeqCst);
+                println!("CLICK");
+                let _ = std::io::stdout().flush();
             }
             LRESULT(0)
         }

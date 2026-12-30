@@ -1,13 +1,11 @@
 //! Tier-1 actions on a test window, through an in-process server.
 
-use std::sync::atomic::Ordering;
-
 use serde_json::json;
 
 use crate::eventually;
 use crate::support::inproc::{InProc, element};
 use crate::support::require_approval;
-use crate::support::testwin::{CLICKS, Controls, MAGENTA, TestWindow};
+use crate::support::testwin::{Controls, MAGENTA, TestWindow};
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "foreground: run with uv run tools/itest.py"]
@@ -32,12 +30,10 @@ async fn act_drives_the_test_window() {
         server.call("act", args)
     };
 
-    let before = CLICKS.load(Ordering::SeqCst);
+    let before = win.clicks();
     let r = act(&button, "invoke", None).await;
     assert!(!r.error, "{}", r.text());
-    eventually(5, "the button press", || {
-        CLICKS.load(Ordering::SeqCst) > before
-    });
+    eventually(5, "the button press", || win.clicks() > before);
 
     let r = act(&edit, "set_value", Some("hello from WinMCP")).await;
     assert!(!r.error, "{}", r.text());
@@ -46,7 +42,7 @@ async fn act_drives_the_test_window() {
     let r = act(&checkbox, "toggle", None).await;
     assert!(!r.error, "{}", r.text());
     assert!(r.text().contains("now on"), "{}", r.text());
-    assert!(win.checked());
+    eventually(5, "the check box ticked", || win.checked());
 
     // the first act granted the window and put a shield on it
     assert_eq!(server.broker.capabilities.len(), 1);

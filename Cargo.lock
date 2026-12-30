@@ -6208,6 +6208,7 @@ dependencies = [
  "clap",
  "image",
  "rmcp",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

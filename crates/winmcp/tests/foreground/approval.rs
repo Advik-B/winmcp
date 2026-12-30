@@ -1,7 +1,6 @@
 //! The real approval prompt, end to end: winmcp.exe as a child process, and
 //! the person clicks Allow.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use rmcp::ServiceExt;
@@ -11,7 +10,7 @@ use serde_json::json;
 
 use crate::eventually;
 use crate::support::inproc::{Client, call, element};
-use crate::support::testwin::{CLICKS, Controls, MAGENTA, TestWindow};
+use crate::support::testwin::{Controls, MAGENTA, TestWindow};
 use crate::support::{WINMCP, require_approval};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -40,7 +39,7 @@ async fn act_after_real_approval() {
     .json();
     let button = element(&map, "button", Some("Press me"));
 
-    let before = CLICKS.load(Ordering::SeqCst);
+    let before = win.clicks();
     // the person has 60 s to click Allow in the prompt
     let r = tokio::time::timeout(
         Duration::from_secs(75),
@@ -53,9 +52,7 @@ async fn act_after_real_approval() {
     .await
     .expect("act never answered");
     assert!(!r.error, "did you click Allow? {}", r.text());
-    eventually(5, "the button press", || {
-        CLICKS.load(Ordering::SeqCst) > before
-    });
+    eventually(5, "the button press", || win.clicks() > before);
 
     let _ = client.cancel().await;
 }

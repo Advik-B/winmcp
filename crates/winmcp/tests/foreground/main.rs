@@ -24,3 +24,11 @@ pub fn eventually(secs: u64, what: &str, mut f: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// Not a test: the others start the test binary again with only this, to
+/// host a test window in another process. Alone it does nothing.
+#[test]
+#[ignore = "helper: the foreground tests start it to host their windows"]
+fn window_host() {
+    support::testwin::host();
+}

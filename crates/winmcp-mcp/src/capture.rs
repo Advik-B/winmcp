@@ -110,7 +110,7 @@ fn grab(id: &str) -> Result<Shot, CaptureError> {
 
 fn map(id: &str) -> Result<ElementMap, CaptureError> {
     let (hwnd, window) = inventory::resolve(id)?;
-    let (elements, truncated) = uia::element_map(hwnd, uia::MAX_ELEMENTS)?;
+    let (elements, truncated) = uia::element_map(hwnd, id, uia::MAX_ELEMENTS)?;
     Ok(ElementMap {
         window,
         elements,

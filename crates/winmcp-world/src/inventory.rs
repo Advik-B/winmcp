@@ -13,8 +13,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetWindow,
+    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 use winmcp_core::{Rect, WindowInfo};
@@ -64,6 +65,27 @@ pub fn resolve(id: &str) -> Result<(HWND, WindowInfo), InventoryError> {
         return Err(InventoryError::OwnWindow(canonical));
     }
     Ok((hwnd, info))
+}
+
+/// The windows that own `hwnd`, nearest first: a dialog's main window, and
+/// so on up. Hidden owners are left out, as in [`list`].
+pub fn owner_chain(hwnd: HWND) -> Vec<WindowInfo> {
+    let mut out = Vec::new();
+    let mut cur = hwnd;
+    // owner loops should not exist, but don't trust another process
+    for _ in 0..16 {
+        let Ok(owner) = (unsafe { GetWindow(cur, GW_OWNER) }) else {
+            break;
+        };
+        if owner.0.is_null() {
+            break;
+        }
+        if let Some(info) = read(owner) {
+            out.push(info);
+        }
+        cur = owner;
+    }
+    out
 }
 
 pub fn hwnd_to_id(hwnd: HWND) -> String {
@@ -136,7 +158,7 @@ fn is_cloaked(hwnd: HWND) -> bool {
 }
 
 /// GetWindowRect includes the invisible resize border, so use the DWM frame.
-fn frame_bounds(hwnd: HWND) -> Option<Rect> {
+pub fn frame_bounds(hwnd: HWND) -> Option<Rect> {
     let mut r = RECT::default();
     unsafe {
         DwmGetWindowAttribute(

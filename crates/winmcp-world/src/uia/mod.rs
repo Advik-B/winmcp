@@ -1,8 +1,13 @@
 //! The UIA element tree of each relevant window, cached and patched on
 //! WinEvents, because a full walk is slow.
 //!
-//! For now there is no cache: each call fetches the control view of the
-//! window in one cross-process round trip.
+//! For now each map is one fresh cross-process round trip, and the cache
+//! only keeps the last map's elements so `act` can find them again.
+
+mod act;
+mod cache;
+
+pub use act::{Action, act};
 
 use uiautomation::types::{ControlType, Handle, TreeScope, UIProperty};
 use uiautomation::{UIAutomation, UIElement};
@@ -14,21 +19,40 @@ use winmcp_core::{Element, Rect, Source};
 pub const MAX_ELEMENTS: usize = 1000;
 
 #[derive(Debug, thiserror::Error)]
-#[error("UI Automation failed: {0}")]
-pub struct UiaError(String);
+pub enum UiaError {
+    #[error("UI Automation failed: {0}")]
+    Failed(String),
+    #[error("there is no element map of {0} yet. Capture it with mode `elements` first")]
+    NoMap(String),
+    #[error("the last element map has no element {0}. Capture again with mode `elements`")]
+    NoElement(String),
+    #[error("element {0} is gone from the app. Capture again with mode `elements`")]
+    Gone(String),
+    #[error(
+        "element {element} does not support {action}. The higher action tiers are not built yet"
+    )]
+    Unsupported {
+        element: String,
+        action: &'static str,
+    },
+}
 
 impl From<uiautomation::Error> for UiaError {
     fn from(e: uiautomation::Error) -> Self {
-        Self(e.to_string())
+        Self::Failed(e.to_string())
     }
 }
 
 /// The on-screen controls of `hwnd`, in document order, with the window itself
 /// first. The bool is true when `limit` cut the list short.
 ///
-/// Runs on the calling thread and joins it to the COM MTA. The UIA objects
-/// are not Send, so nothing here can leave the thread.
-pub fn element_map(hwnd: HWND, limit: usize) -> Result<(Vec<Element>, bool), UiaError> {
+/// Runs on the calling thread and joins it to the COM MTA. Keeps the elements
+/// under `window`, the window's id, for [`act`].
+pub fn element_map(
+    hwnd: HWND,
+    window: &str,
+    limit: usize,
+) -> Result<(Vec<Element>, bool), UiaError> {
     let uia = UIAutomation::new()?;
     let cache = uia.create_cache_request()?;
     for p in [
@@ -47,9 +71,10 @@ pub fn element_map(hwnd: HWND, limit: usize) -> Result<(Vec<Element>, bool), Uia
     let found = root.find_all_build_cache(TreeScope::Subtree, &control_view, &cache)?;
 
     let mut out = Vec::new();
+    let mut kept = Vec::new();
     let mut truncated = false;
-    for el in &found {
-        let Some(rect) = on_screen_rect(el) else {
+    for el in found {
+        let Some(rect) = on_screen_rect(&el) else {
             continue;
         };
         if out.len() == limit {
@@ -68,7 +93,9 @@ pub fn element_map(hwnd: HWND, limit: usize) -> Result<(Vec<Element>, bool), Uia
             source: Source::Uia,
             confidence: None,
         });
+        kept.push(el);
     }
+    cache::store(window, kept);
     Ok((out, truncated))
 }
 
@@ -105,6 +132,6 @@ mod tests {
 
     #[test]
     fn dead_window_is_an_error() {
-        assert!(element_map(HWND(std::ptr::dangling_mut()), 10).is_err());
+        assert!(element_map(HWND(std::ptr::dangling_mut()), "0x1", 10).is_err());
     }
 }

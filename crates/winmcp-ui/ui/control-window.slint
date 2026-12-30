@@ -1,0 +1,30 @@
+import { AboutSlint, GroupBox, VerticalBox } from "std-widgets.slint";
+
+// placeholder until the grant, revoke and audit screens exist
+export component ControlWindow inherits Window {
+    title: "WinMCP";
+    preferred-width: 420px;
+    preferred-height: 380px;
+
+    VerticalBox {
+        Text {
+            text: "WinMCP";
+            font-size: 20px;
+            font-weight: 700;
+        }
+
+        GroupBox {
+            title: "Controlled apps";
+            vertical-stretch: 1;
+            Text {
+                text: "No apps are under control.";
+                opacity: 0.6;
+            }
+        }
+
+        // the royalty-free licence asks for this attribution
+        AboutSlint {
+            preferred-height: 120px;
+        }
+    }
+}

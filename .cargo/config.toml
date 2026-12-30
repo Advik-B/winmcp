@@ -1,0 +1,7 @@
+# from the Slint template: debug builds of the UI run out of the default 1 MB
+# stack on Windows. The size matches Linux's default.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:8000000"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:8000000"]

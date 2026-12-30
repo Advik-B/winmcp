@@ -1,14 +1,10 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! The Control UI: approval prompts, grants, session controls and the audit
+//! log viewer. It runs inside the broker process, so every prompt comes from
+//! the code that holds the grants.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+slint::include_modules!();
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
+/// Opens the control window and blocks until it is closed.
+pub fn run_control_window() -> Result<(), slint::PlatformError> {
+    ControlWindow::new()?.run()
 }

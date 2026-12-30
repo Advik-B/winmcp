@@ -3,7 +3,7 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::support::testwin::{Controls, GREEN, MAGENTA, TestWindow};
+use crate::support::testwin::{Controls, DRAWN_TEXT, GREEN, MAGENTA, TestWindow, WHITE};
 use crate::support::{KillOnDrop, WINMCP, inspector, require_approval};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -81,16 +81,27 @@ struct Capture {
 }
 
 fn capture(window: &str, mode: &str) -> Capture {
-    let run = inspector(&[
+    capture_with(window, mode, &[])
+}
+
+/// [`capture`] with more `name=value` tool arguments, such as `source=com`.
+fn capture_with(window: &str, mode: &str, extra: &[&str]) -> Capture {
+    let window = format!("window={window}");
+    let mode = format!("mode={mode}");
+    let mut args = vec![
         "--method",
         "tools/call",
         "--tool-name",
         "capture",
         "--tool-arg",
-        &format!("window={window}"),
+        &window,
         "--tool-arg",
-        &format!("mode={mode}"),
-    ]);
+        &mode,
+    ];
+    for arg in extra {
+        args.extend(["--tool-arg", arg]);
+    }
+    let run = inspector(&args);
     assert_eq!(run.code, 0, "{}", run.context());
     let mut out = Capture {
         image: None,
@@ -206,4 +217,64 @@ fn capture_own_test_window() {
     assert!(z(cover.id()) < z(target.id()), "the cover is not in front");
     let img = capture(&target.id(), "frame").image.expect("no image");
     assert_eq!(rgb_at_centre(&img), MAGENTA, "the frame shows the cover");
+}
+
+#[test]
+#[ignore = "foreground: run with uv run tools/itest.py"]
+fn capture_reads_a_drawn_window() {
+    require_approval();
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+
+    let title = format!("WinMCP vision test {}", std::process::id());
+    let target = TestWindow::open(
+        &title,
+        WHITE,
+        Controls {
+            drawn: true,
+            ..Controls::NONE
+        },
+    );
+    std::thread::sleep(Duration::from_millis(300));
+
+    // elements: UIA sees only the frame, so the vision fallback reads the text
+    let shot = capture(&target.id(), "elements");
+    let map = &shot.json[0];
+    let window_rect = &map["window"]["rect"];
+    let drawn = map["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["source"] == "vision" && e["name"].as_str().unwrap_or("").contains("Vision"))
+        .unwrap_or_else(|| panic!("no vision element reads {DRAWN_TEXT:?} in {map}"));
+    assert!(drawn["id"].as_str().unwrap().starts_with('v'), "{drawn}");
+    assert!(drawn["confidence"].as_f64().unwrap() > 0.0, "{drawn}");
+    assert!(
+        inside(&drawn["rect"], window_rect),
+        "{drawn} not in {window_rect}"
+    );
+
+    // annotated: the same element, with its mark drawn in orange
+    let both = capture(&target.id(), "annotated");
+    let img = both.image.expect("annotated has no image");
+    let orange = img.pixels().filter(|p| p.0[..3] == [255, 112, 0]).count();
+    assert!(orange > 50, "only {orange} orange pixels: no marks drawn");
+}
+
+#[test]
+#[ignore = "foreground: run with uv run tools/itest.py"]
+fn capture_reads_the_desktop_icons() {
+    require_approval();
+    let desktop = list()
+        .into_iter()
+        .find(|w| w["class"] == "Progman")
+        .expect("the desktop is not in the window list");
+    let id = desktop["id"].as_str().unwrap();
+    let map = &capture_with(id, "elements", &["source=com"]).json[0];
+    let elements = map["elements"].as_array().unwrap();
+    // an empty desktop is possible, but what is there must come from COM
+    for el in elements {
+        assert_eq!(el["source"], "com", "{el}");
+        assert!(el["id"].as_str().unwrap().starts_with('c'), "{el}");
+        assert_eq!(el["role"], "listitem", "{el}");
+    }
 }

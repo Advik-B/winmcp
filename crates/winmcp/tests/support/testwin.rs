@@ -8,13 +8,16 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, UpdateWindow};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, PAINTSTRUCT, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -28,15 +31,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, HMENU, HWND_TOP, MSG, PostMessageW, PostQuitMessage,
     RegisterClassW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
-    TranslateMessage, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETTEXT, WNDCLASSW,
-    WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    TranslateMessage, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETTEXT, WM_PAINT,
+    WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 pub const MAGENTA: [u8; 3] = [255, 0, 255];
 pub const GREEN: [u8; 3] = [0, 160, 0];
+pub const WHITE: [u8; 3] = [255, 255, 255];
+
+/// What a `drawn` window paints. It has no control behind it, so only the
+/// vision map can read it.
+pub const DRAWN_TEXT: &str = "Vision reads this";
 
 const BUTTON_ID: usize = 101;
+
+/// Set in the host when its window paints [`DRAWN_TEXT`].
+static DRAWN: AtomicBool = AtomicBool::new(false);
 
 /// Tells the host which window to open.
 const SPEC: &str = "WINMCP_TEST_WINDOW";
@@ -50,6 +61,10 @@ pub struct Controls {
     pub checkbox: bool,
     /// An empty edit field.
     pub edit: bool,
+    /// Text painted straight onto the window, with no control behind it, as a
+    /// custom-drawn app does.
+    #[serde(default)]
+    pub drawn: bool,
 }
 
 impl Controls {
@@ -57,11 +72,13 @@ impl Controls {
         button: false,
         checkbox: false,
         edit: false,
+        drawn: false,
     };
     pub const ALL: Self = Self {
         button: true,
         checkbox: true,
         edit: true,
+        drawn: false,
     };
 }
 
@@ -228,6 +245,7 @@ pub fn host() {
     let title = HSTRING::from(spec["title"].as_str().unwrap());
     let rgb: [u8; 3] = serde_json::from_value(spec["rgb"].clone()).unwrap();
     let controls: Controls = serde_json::from_value(spec["controls"].clone()).unwrap();
+    DRAWN.store(controls.drawn, Ordering::SeqCst);
 
     // physical pixels, like winmcp.exe
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -357,10 +375,47 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_PAINT if DRAWN.load(Ordering::SeqCst) => {
+            unsafe { paint(hwnd) };
+            LRESULT(0)
+        }
         WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// Paints [`DRAWN_TEXT`] in large black letters, the way a custom-drawn app
+/// draws its own UI.
+unsafe fn paint(hwnd: HWND) {
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(hwnd, &mut ps);
+        let font = CreateFontW(
+            56,
+            0,
+            0,
+            0,
+            700,
+            0,
+            0,
+            0,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            0,
+            w!("Segoe UI"),
+        );
+        let old = SelectObject(dc, font.into());
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, COLORREF(0));
+        let text: Vec<u16> = DRAWN_TEXT.encode_utf16().collect();
+        let _ = TextOutW(dc, 40, 160, &text);
+        SelectObject(dc, old);
+        let _ = DeleteObject(font.into());
+        let _ = EndPaint(hwnd, &ps);
     }
 }

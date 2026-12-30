@@ -8,7 +8,7 @@ WinMCP is a computer-use MCP server for Windows. It works in the background, and
 
 Think of WinMCP as the MCP equivalent of TeamViewer. The difference is that Claude works from a structured model of the desktop, not from a blind read of the screen on every action. The agent (Claude) operates real desktop applications. At the same time, the person keeps their own work in the foreground on the same machine. The server sends each high-risk action to a permission system, and the person approves it or refuses it. The goal is productivity, not games or cheats.
 
-The flagship demo shows the idea. Claude organizes the desktop while the person watches a video. It sets the wallpapers, it picks or writes Rainmeter skins, and it arranges the desktop icons for a clean look. It does not disturb the person's foreground work while it does this.
+The flagship demo shows the idea. Claude organizes the desktop while the person watches a video. It sets the wallpapers, it matches the theme and the accent colour to them, and it arranges the desktop icons for a clean look. It does not disturb the person's foreground work while it does this.
 
 ## Goals and non-goals
 
@@ -138,7 +138,7 @@ To observe a background window, the server uses Windows.Graphics.Capture (Create
 
 ## The desktop-organizing demo
 
-The desktop-organizing demo proves the world-model approach, because it needs almost no synthetic input. The whole demo runs through COM, a command-line interface, and a text editor. There is no cursor, no faked focus, and no injection.
+The desktop-organizing demo proves the world-model approach, because it needs almost no synthetic input. The whole demo runs through COM and the documented personalization settings. There is no cursor, no faked focus, and no injection.
 
 ### Desktop icons
 
@@ -148,9 +148,11 @@ Do not send raw LVM\_\* messages to SysListView32. To read the icon positions ac
 
 Use the IDesktopWallpaper COM interface, not the old SystemParametersInfo call. Set the wallpaper per monitor, keyed by GetMonitorDevicePathAt. Set the position and the background color too. This handles multiple monitors correctly, which SystemParametersInfo does not.
 
-### Rainmeter
+### Theme and accent colour
 
-Rainmeter has a full "bang" command-line API (Rainmeter.exe !ActivateConfig, !SetVariable, !Move, !Refresh, !LoadLayout). Skins are plain INI files. To write a skin, write an .ini file, then send the !Refresh bang. This needs no UI, no focus, and no injection.
+The server matches the theme to the new wallpaper. It picks the accent colour from the wallpaper's main colour, and it picks light or dark mode from the wallpaper's brightness. Windows has no write API for these, so the server writes the per-user values that Settings itself writes: `AppsUseLightTheme` and `SystemUsesLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, and the accent colour and palette under `HKCU\Software\Microsoft\Windows\DWM` and `...\Explorer\Accent`. Then it broadcasts WM\_SETTINGCHANGE with `ImmersiveColorSet`, so open apps redraw. This needs no UI, no focus, and no injection.
+
+A theme change is a system-setting change, so it opens its own consent prompt. The server records the old values first, so the person can undo the change in one step.
 
 ## Background focus and foreground control
 

@@ -1,14 +1,11 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Types that the WinMCP components share.
+//!
+//! The design behind them is in `whitepaper.md`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod audit;
+mod capability;
+mod capture;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use audit::{AuditEntry, Outcome};
+pub use capability::{Capability, CapabilityId, Target};
+pub use capture::{CaptureMode, Element, Rect, Source};

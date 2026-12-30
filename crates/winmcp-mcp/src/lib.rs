@@ -26,6 +26,9 @@ pub struct CaptureArgs {
     #[serde(default)]
     pub mode: CaptureMode,
     /// The window to capture. Leave it out to list the windows you can capture.
+    // a plain string in the schema: some clients reject a ["string", "null"] type
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub window: Option<String>,
 }
 
@@ -61,7 +64,7 @@ impl WinMcp {
 impl ServerHandler for WinMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::from_build_env())
+            .with_server_info(Implementation::new("winmcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS.to_string())
     }
 }

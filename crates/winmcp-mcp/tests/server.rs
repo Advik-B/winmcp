@@ -37,6 +37,10 @@ async fn connect(
 async fn lists_capture_with_its_modes() -> anyhow::Result<()> {
     let (client, server) = connect(Arc::default()).await?;
 
+    let info = client.peer_info().expect("no server info");
+    let name = info.server_info.as_ref().map(|s| s.name.as_str());
+    assert_eq!(name, Some("winmcp"));
+
     let tools = client.list_all_tools().await?;
     let capture = tools
         .iter()
@@ -49,6 +53,7 @@ async fn lists_capture_with_its_modes() -> anyhow::Result<()> {
             "{mode} missing from {schema}"
         );
     }
+    assert!(!schema.contains("null"), "window is nullable: {schema}");
 
     client.cancel().await?;
     server.await??;

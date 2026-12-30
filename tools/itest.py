@@ -74,6 +74,8 @@ def main() -> int:
     for t in tests:
         print(f"  {t}")
     print()
+    print("Some take the foreground and press Esc. One opens a WinMCP prompt:")
+    print("click Allow when it appears.\n")
     if not ask():
         print("nothing approved, nothing run")
         return 0

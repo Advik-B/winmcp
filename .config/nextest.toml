@@ -4,3 +4,8 @@
 # one window at a time
 test-threads = 1
 slow-timeout = { period = "30s", terminate-after = 2 }
+
+# waits for the person to click Allow in the real prompt, for up to 60 s
+[[profile.foreground.overrides]]
+filter = "test(act_after_real_approval)"
+slow-timeout = { period = "90s", terminate-after = 1 }

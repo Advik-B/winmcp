@@ -16,6 +16,8 @@ Build: `cargo build`. The hook DLL also needs 32-bit, so check `cargo build --ta
 Test: `.tools/bin/cargo-nextest nextest run`. Licence and advisory check: `.tools/bin/cargo-deny check`.
 Format with `cargo fmt` before you commit.
 
+When you add the `ort` crate, set `default-features = false` and point it at `.tools/onnxruntime`. Its default `download-binaries` feature fetches its own ONNX Runtime and ignores the one in the lock.
+
 ## Commits
 
 - Commit as the git user (`git config user.name` and `user.email`). Do not credit the model or the inference provider anywhere: no `Co-Authored-By` trailers, no "generated with" lines, and nothing like that in PRs, code or docs.

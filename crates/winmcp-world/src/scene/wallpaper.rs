@@ -62,12 +62,18 @@ fn wallpaper_of(dw: &IDesktopWallpaper, device_path: &str) -> Option<PathBuf> {
     (!s.is_empty()).then(|| s.into())
 }
 
-/// Fills in each monitor's device path and wallpaper, and returns the style
-/// that all monitors share.
+/// Fills in each monitor's wallpaper, and returns the style that all
+/// monitors share. Monitors are joined by device path, which does not
+/// depend on DPI, or else by rect.
 pub fn read(monitors: &mut [Monitor]) -> Result<WallpaperStyle, SceneError> {
     let dw = service()?;
     for (path, rect) in device_paths(&dw)? {
-        if let Some(m) = monitors.iter_mut().find(|m| m.rect == rect) {
+        let found = monitors
+            .iter()
+            .position(|m| m.device_path.eq_ignore_ascii_case(&path))
+            .or_else(|| monitors.iter().position(|m| m.rect == rect));
+        if let Some(i) = found {
+            let m = &mut monitors[i];
             m.wallpaper = wallpaper_of(&dw, &path);
             m.device_path = path;
         }

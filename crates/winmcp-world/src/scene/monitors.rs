@@ -16,17 +16,22 @@ use std::mem::size_of;
 
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
+    MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::core::BOOL;
+use windows::core::{BOOL, PCWSTR};
 use winmcp_core::{GridCell, Monitor, Rect, Size};
 
 /// MONITORINFOF_PRIMARY
 const PRIMARY: u32 = 1;
 
+/// EDD_GET_DEVICE_INTERFACE_NAME: DeviceID becomes the monitor's interface
+/// path, the same path IDesktopWallpaper keys monitors by.
+const INTERFACE_NAME: u32 = 1;
+
 /// The monitors, primary first, then left to right and top to bottom.
-/// `device_path` and `wallpaper` are left empty for the wallpaper service.
+/// `wallpaper` is left empty for the wallpaper service.
 pub fn list() -> Vec<Monitor> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     let _ = unsafe {
@@ -64,7 +69,7 @@ fn read(h: HMONITOR) -> Option<Monitor> {
     let n = info.szDevice.iter().position(|c| *c == 0).unwrap_or(32);
     Some(Monitor {
         index: 0,
-        device_path: String::new(),
+        device_path: interface_path(&info.szDevice).unwrap_or_default(),
         name: String::from_utf16_lossy(&info.szDevice[..n]),
         primary: info.monitorInfo.dwFlags & PRIMARY != 0,
         rect: rect(info.monitorInfo.rcMonitor),
@@ -72,6 +77,26 @@ fn read(h: HMONITOR) -> Option<Monitor> {
         dpi,
         wallpaper: None,
     })
+}
+
+/// The interface path of the first monitor on the GDI device `name`, such
+/// as `\\?\DISPLAY#CMN1652#...`.
+fn interface_path(name: &[u16; 32]) -> Option<String> {
+    let mut dd = DISPLAY_DEVICEW {
+        cb: size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe { EnumDisplayDevicesW(PCWSTR(name.as_ptr()), 0, &mut dd, INTERFACE_NAME) };
+    if !ok.as_bool() {
+        return None;
+    }
+    let n = dd
+        .DeviceID
+        .iter()
+        .position(|c| *c == 0)
+        .unwrap_or(dd.DeviceID.len());
+    let path = String::from_utf16_lossy(&dd.DeviceID[..n]);
+    (!path.is_empty()).then_some(path)
 }
 
 pub(crate) fn rect(r: RECT) -> Rect {

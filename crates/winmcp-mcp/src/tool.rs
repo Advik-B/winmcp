@@ -9,11 +9,16 @@ use winmcp_broker::{Broker, Refusal};
 use winmcp_core::{CapabilityId, Outcome};
 use winmcp_world::frame::FrameError;
 use winmcp_world::inventory::InventoryError;
+use winmcp_world::map::MapError;
 use winmcp_world::uia::UiaError;
 
 /// A hung app can block UIA or WGC for good. The blocking thread then leaks,
 /// but the server answers.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// For calls that may run the vision models. The first run loads them, which
+/// takes a few seconds on its own.
+pub const VISION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
@@ -23,6 +28,8 @@ pub enum ToolError {
     Frame(#[from] FrameError),
     #[error(transparent)]
     Uia(#[from] UiaError),
+    #[error(transparent)]
+    Map(#[from] MapError),
     #[error(transparent)]
     Refused(#[from] Refusal),
     #[error("{0}")]
@@ -38,10 +45,19 @@ where
     F: FnOnce() -> Result<T, ToolError> + Send + 'static,
     T: Send + 'static,
 {
-    match tokio::time::timeout(TIMEOUT, tokio::task::spawn_blocking(f)).await {
+    blocking_for(TIMEOUT, f).await
+}
+
+/// [`blocking`] with its own timeout.
+pub async fn blocking_for<T, F>(timeout: Duration, f: F) -> Result<T, ToolError>
+where
+    F: FnOnce() -> Result<T, ToolError> + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::time::timeout(timeout, tokio::task::spawn_blocking(f)).await {
         Ok(Ok(res)) => res,
         Ok(Err(join)) => Err(ToolError::Crashed(join.to_string())),
-        Err(_) => Err(ToolError::Timeout(TIMEOUT)),
+        Err(_) => Err(ToolError::Timeout(timeout)),
     }
 }
 

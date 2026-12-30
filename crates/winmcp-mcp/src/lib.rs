@@ -21,9 +21,12 @@ pub use capture::CaptureArgs;
 
 const INSTRUCTIONS: &str = "WinMCP works on the person's own Windows desktop, in the \
 background. Call `capture` without a window to list the windows, then call it with a \
-window id and mode `elements` to see what you can act on. Capturing is free. The first \
-`act` on a window asks the person, and later ones on that window do not. If a call says \
-the person paused WinMCP, they pressed Esc or clicked the shield: stop and wait for them.";
+window id and mode `elements` to see what you can act on. Element ids start with `e` \
+(UI Automation), `c` (COM) or `v` (vision: read from the pixels, with a confidence). \
+Only `e` elements can be acted on for now. Mode `annotated` draws each id on the image. \
+Capturing is free. The first `act` on a window asks the person, and later ones on that \
+window do not. If a call says the person paused WinMCP, they pressed Esc or clicked the \
+shield: stop and wait for them.";
 
 #[derive(Clone)]
 pub struct WinMcp {
@@ -38,9 +41,12 @@ impl WinMcp {
 
     #[tool(
         description = "List the windows, or capture one as a frame (an image), \
-        an element map, or both. Leave out `window` to get the list with each window's \
-        id. The element map is the default mode, because you act on elements, not pixels. \
-        Element and window rects are in screen pixels."
+        an element map, or both (`annotated`: the frame with each element's box and id \
+        drawn on it). Leave out `window` to get the list with each window's id. The element \
+        map is the default mode, because you act on elements, not pixels. It comes from UI \
+        Automation, plus COM where the app has it, plus vision (OCR and a box detector) when \
+        the result is thin. Set `source` to use one sense only. Element and window rects are \
+        in screen pixels."
     )]
     async fn capture(
         &self,
@@ -51,8 +57,8 @@ impl WinMcp {
 
     #[tool(
         description = "Act on one element of a window: invoke, set_value, toggle, \
-        select, expand, collapse or scroll_into_view. Take the element id from the last \
-        `capture` of that window in mode `elements` or `annotated`. The first action on a \
+        select, expand, collapse or scroll_into_view. Take the element id (an `e` id) from \
+        the last `capture` of that window in mode `elements` or `annotated`. The first action on a \
         window asks the person to allow it. Nothing moves the cursor or takes focus."
     )]
     async fn act(

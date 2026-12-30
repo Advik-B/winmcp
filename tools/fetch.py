@@ -123,7 +123,8 @@ def problems(name: str, tool: dict) -> list[str]:
 
 
 def fetch(name: str, tool: dict):
-    print(f"fetching {name} {tool['version']}")
+    # flush so this lands before any error on stderr
+    print(f"fetching {name} {tool['version']}", flush=True)
     TMP.mkdir(parents=True, exist_ok=True)
     download_path = TMP / f"{name}.download"
     staging = TMP / name
@@ -166,7 +167,10 @@ def cmd_fetch(check: bool) -> int:
             print(f"{name}: {'; '.join(found)}")
             bad += 1
         else:
-            fetch(name, tool)
+            try:
+                fetch(name, tool)
+            finally:
+                shutil.rmtree(TMP, ignore_errors=True)
     if check:
         print(
             "all tools ok"
@@ -174,7 +178,6 @@ def cmd_fetch(check: bool) -> int:
             else f"{bad} tool(s) need fetching, run: uv run tools/fetch.py"
         )
         return 1 if bad else 0
-    shutil.rmtree(TMP, ignore_errors=True)
     print(f"tools are up to date in {TOOLS.relative_to(ROOT)}")
     return 0
 
@@ -185,7 +188,7 @@ def cmd_hash(url: str) -> int:
     try:
         print(download(url, path))
     finally:
-        path.unlink(missing_ok=True)
+        shutil.rmtree(TMP, ignore_errors=True)
     return 0
 
 

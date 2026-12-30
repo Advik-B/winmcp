@@ -14,6 +14,7 @@ pub struct Scene {
     pub monitors: Vec<Monitor>,
     pub wallpaper: WallpaperStyle,
     pub icons: IconLayout,
+    pub theme: Theme,
     /// The changes that can be undone, oldest first.
     pub changes: Vec<ChangeInfo>,
 }
@@ -104,6 +105,32 @@ pub struct Icon {
     pub cell: Option<GridCell>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Light,
+    Dark,
+}
+
+/// The Windows colours: light or dark mode and the accent colour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Theme {
+    /// The mode of apps.
+    pub apps: ThemeMode,
+    /// The mode of Windows itself: the taskbar, Start and the notification
+    /// area.
+    pub system: ThemeMode,
+    /// The accent colour, as `#rrggbb`.
+    pub accent: String,
+    /// True when Windows picks the accent from the wallpaper itself.
+    pub automatic_accent: bool,
+    /// The accent shows on Start and the taskbar. Windows shows it only while
+    /// `system` is dark.
+    pub accent_on_taskbar: bool,
+    /// The accent shows on window title bars and borders.
+    pub accent_on_title_bars: bool,
+}
+
 /// A kind of system setting. Each kind has its own consent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +140,8 @@ pub enum SettingKind {
     DesktopIcons,
     /// The wallpaper of each monitor, its position and the background colour.
     Wallpaper,
+    /// Light or dark mode, the accent colour, and where the accent shows.
+    Theme,
 }
 
 impl SettingKind {
@@ -121,8 +150,16 @@ impl SettingKind {
         match self {
             SettingKind::DesktopIcons => "Desktop icons",
             SettingKind::Wallpaper => "Wallpaper",
+            SettingKind::Theme => "Theme and accent colour",
         }
     }
+
+    /// Every kind, in the order a prompt for several kinds asks.
+    pub const ALL: [SettingKind; 3] = [
+        SettingKind::DesktopIcons,
+        SettingKind::Wallpaper,
+        SettingKind::Theme,
+    ];
 }
 
 /// One change in the undo history.
@@ -147,6 +184,8 @@ mod tests {
         assert_eq!(json!(WallpaperPosition::Span), json!("span"));
         assert_eq!(json!(SettingKind::DesktopIcons), json!("desktop_icons"));
         assert_eq!(json!(SettingKind::Wallpaper), json!("wallpaper"));
+        assert_eq!(json!(SettingKind::Theme), json!("theme"));
+        assert_eq!(json!(ThemeMode::Dark), json!("dark"));
     }
 
     #[test]
@@ -215,6 +254,14 @@ mod tests {
                         cell: None,
                     },
                 ],
+            },
+            theme: Theme {
+                apps: ThemeMode::Dark,
+                system: ThemeMode::Dark,
+                accent: "#0078d4".into(),
+                automatic_accent: false,
+                accent_on_taskbar: false,
+                accent_on_title_bars: false,
             },
             changes: vec![ChangeInfo {
                 id: "u1".into(),

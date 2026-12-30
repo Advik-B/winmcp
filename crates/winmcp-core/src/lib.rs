@@ -12,7 +12,7 @@ pub use audit::{AuditEntry, Outcome};
 pub use capability::{Capability, CapabilityId, Target};
 pub use capture::{CaptureMode, Element, ElementMap, FrameInfo, Rect, Source};
 pub use scene::{
-    ChangeInfo, GridCell, Icon, IconLayout, Monitor, Scene, SettingKind, Size, WallpaperPosition,
-    WallpaperStyle,
+    ChangeInfo, GridCell, Icon, IconLayout, Monitor, Scene, SettingKind, Size, Theme, ThemeMode,
+    WallpaperPosition, WallpaperStyle,
 };
 pub use window::WindowInfo;

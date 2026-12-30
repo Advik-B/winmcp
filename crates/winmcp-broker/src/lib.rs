@@ -6,12 +6,14 @@
 mod audit;
 mod capabilities;
 mod kill;
+mod ports;
 
 pub use audit::{AuditSink, MemoryAudit};
 pub use capabilities::{CapabilityStore, Denied, GrantDuration};
 pub use kill::KillSwitch;
+pub use ports::{ApprovalRequest, Approver, Decision, DenyAll, NoShields, Shields};
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use winmcp_core::{AuditEntry, CapabilityId, Outcome};
 
@@ -19,6 +21,10 @@ use winmcp_core::{AuditEntry, CapabilityId, Outcome};
 pub struct Broker {
     pub capabilities: CapabilityStore,
     audit: Arc<dyn AuditSink>,
+    // set once at startup. The shields need the broker to pause it, so they
+    // cannot be passed to new.
+    approver: OnceLock<Arc<dyn Approver>>,
+    shields: OnceLock<Arc<dyn Shields>>,
 }
 
 impl Broker {
@@ -26,7 +32,37 @@ impl Broker {
         Self {
             capabilities: CapabilityStore::default(),
             audit,
+            approver: OnceLock::new(),
+            shields: OnceLock::new(),
         }
+    }
+
+    /// Ignored if an approver is set already.
+    pub fn set_approver(&self, approver: Arc<dyn Approver>) {
+        let _ = self.approver.set(approver);
+    }
+
+    /// Ignored if shields are set already.
+    pub fn set_shields(&self, shields: Arc<dyn Shields>) {
+        let _ = self.shields.set(shields);
+    }
+
+    pub fn approver(&self) -> Arc<dyn Approver> {
+        self.approver
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(DenyAll))
+    }
+
+    pub fn shields(&self) -> Arc<dyn Shields> {
+        self.shields
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(NoShields))
+    }
+
+    pub fn recent_audit(&self, n: usize) -> Vec<AuditEntry> {
+        self.audit.recent(n)
     }
 
     pub fn record(

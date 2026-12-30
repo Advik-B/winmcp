@@ -106,12 +106,27 @@ fn vision_of(
     Ok(vision::vision_map(window, img)?)
 }
 
-/// Fewer than [`THIN`] named elements besides the window.
+/// Fewer than [`THIN`] named elements besides the window and its chrome.
+/// Every framed window has a title bar with named buttons (Minimize, Close)
+/// and a System menu, so those say nothing about the app's own controls.
 pub fn is_thin(elements: &[Element]) -> bool {
+    let chrome: Vec<_> = elements
+        .iter()
+        .filter(|e| e.role == "titlebar" || (e.role == "menubar" && e.name.starts_with("System")))
+        .map(|e| e.rect)
+        .collect();
+    let in_chrome = |e: &Element| {
+        chrome.iter().any(|c| {
+            e.rect.x >= c.x
+                && e.rect.y >= c.y
+                && e.rect.x + e.rect.width <= c.x + c.width
+                && e.rect.y + e.rect.height <= c.y + c.height
+        })
+    };
     elements
         .iter()
         .skip(1)
-        .filter(|e| !e.name.trim().is_empty())
+        .filter(|e| !e.name.trim().is_empty() && !in_chrome(e))
         .count()
         < THIN
 }
@@ -164,6 +179,25 @@ mod tests {
             el("b", 2, 2),
             el("c", 3, 3)
         ]));
+    }
+
+    #[test]
+    fn the_title_bar_does_not_count() {
+        let mut bar = el("My app", 0, 0);
+        bar.role = "titlebar".into();
+        bar.rect.width = 600;
+        bar.rect.height = 30;
+        let mut system = el("System", 0, 0);
+        system.role = "menubar".into();
+        let elements = [
+            el("My app", 0, 0), // the window
+            bar,
+            el("Minimize", 450, 2),
+            el("Maximize", 500, 2),
+            el("Close", 550, 2),
+            system,
+        ];
+        assert!(is_thin(&elements));
     }
 
     #[test]

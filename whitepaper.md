@@ -224,11 +224,11 @@ The tracking is event-driven, not polled.
 
 ### Edge cases
 
-Hide the shield on minimize, and restore it on MINIMIZEEND. When a third window occludes the target, the shield must be covered too. The z-order rule above gives this: on EVENT\_OBJECT\_REORDER the shield moves back to just above the target, which is below the third window. Also show a small, persistent status pill near the tray that lists the controlled apps. Use one shield per controlled top-level window, so child dialogs are also covered.
+Hide the shield on minimize, and restore it on MINIMIZEEND. When a third window occludes the target, the shield must be covered too. The z-order rule above gives this: on EVENT\_OBJECT\_REORDER the shield moves back to just above the target, which is below the third window. Also keep a tray icon that shows the state and opens the control window with the controlled apps. Use one shield per controlled top-level window, so child dialogs are also covered.
 
 ### The Esc handoff
 
-Esc must work when the shield does not have focus, because it never does. Do not register Esc with RegisterHotKey. A hotkey takes the key from every app, so the person could not leave fullscreen in the video they watch. Use a WH\_KEYBOARD\_LL hook that takes Esc only while a controlled window is in front, and passes it on otherwise. Add an always-on kill switch on a key combination with a modifier, registered with RegisterHotKey, for when no controlled window is in front. Run both in the broker process, on a dedicated thread, so a blocked UIA call or a blocked hook cannot stop the escape. That thread has only these jobs: catch Esc and the kill-switch combination, flip every g\_sessionActive to false, close the shields, and revoke the capabilities.
+Esc must work when the shield does not have focus, because it never does. Do not register Esc with RegisterHotKey. A hotkey takes the key from every app, so the person could not leave fullscreen in the video they watch. Use a WH\_KEYBOARD\_LL hook that takes Esc only while a controlled window is in front, and passes it on otherwise. Add an always-on kill switch on Win+Shift+Esc, registered with RegisterHotKey, for when no controlled window is in front. Run both in the broker process, on a dedicated thread, so a blocked UIA call or a blocked hook cannot stop the escape. That thread has only these jobs: catch Esc and the kill-switch combination, flip every g\_sessionActive to false, close the shields, and revoke the capabilities.
 
 The first Esc pauses. It freezes Claude, removes the shields, hands the app back, and keeps the session for resume. A hold or a double-tap aborts. It also ejects the DLLs and releases the locks. A click on the shield behaves as a first Esc.
 
@@ -260,7 +260,7 @@ This section names the assets, the trust boundaries, and the main threats. WinMC
 
 | Threat | Mitigation |
 | --- | --- |
-| Confused deputy: the agent acts on a window it was not granted, such as a bank tab. | A capability is bound to {PID, image path, window class} and is re-validated at run time. |
+| Confused deputy: the agent acts on a window it was not granted, such as a bank tab. | A capability is bound to {HWND, PID, image path, window class}, so a grant on one window does not cover another window of the same app, and it is re-validated at run time. |
 | TOCTOU on a recycled HWND: the handle now points at a different window. | The same capability check rejects a handle that no longer maps to the granted PID and class. |
 | A controlled app forges its own approval by drawing over the prompt. | The approval UI renders where a controlled app cannot paint, and it shows the resolved target. |
 | Alert fatigue: the person approves without reading. | Consent is coarse-grained, one gate per target. The shield keeps the state visible, and the audit log records every action. |
@@ -268,7 +268,7 @@ This section names the assets, the trust boundaries, and the main threats. WinMC
 | Loss of control: a blocked hook or a stuck action stops the person from taking back the machine. | The kill switch runs in the broker on a dedicated thread. The first Esc pauses, and a hold aborts. |
 | The injection machinery is abused, or another tool cannot tell it from malware. | The g\_sessionActive flag is time-boxed and audited, the broker and DLLs are code-signed, and a resident DLL stays benign until an approved action. |
 | Input capture: the agent reads the person's foreground keystrokes. | The agent reads only granted windows, through UIA and window capture. It does not sit on the real input stream, which the shield enforces. |
-| The vision map reads sensitive content on screen. | The server maps only a granted window, and it does not keep a capture that holds sensitive text. |
+| A capture reads sensitive content on screen. | Capture needs no grant, by the person's choice: seeing is free, acting is not. The server audits every capture, and it does not keep a capture that holds sensitive text. |
 
 ### Out of scope
 
@@ -278,11 +278,11 @@ WinMCP is not a sandbox. It does not defend against a compromised OS, kernel-lev
 
 Least privilege for a tool with this much reach needs specific mechanisms, not just a prompt on each high-risk action.
 
-- **Capability handles, not raw HWNDs.** When the person grants "work on Notepad", the server mints a token bound to the set {PID, image path, window class}, not to the HWND, because Windows recycles HWNDs. Every action presents a capability, and the server re-validates it at run time (the HWND still maps to the same PID and class). This removes the confused-deputy problem (granted Notepad, acts on a bank tab), and it removes the TOCTOU risk on a recycled handle.
-- **Consent granularity, to avoid alert fatigue.** Injection into a process is a one-time, high-consent gate per target. After the DLL is in, do not prompt again per keystroke. Instead, keep the ongoing state visible (the shield), and log every action for later review. Prompt again only on a privilege escalation, a new process, a file change, or a system-setting change.
+- **Capability handles, not raw HWNDs.** When the person grants "work on Notepad", the server mints a token bound to the set {HWND, PID, image path, window class}. The HWND alone is not enough, because Windows recycles HWNDs. The PID, image and class alone are not enough either, because every window of a browser shares them, so a grant on one Chrome window would cover the bank tab in another. Every action presents a capability, and the server re-validates it at run time (the HWND still maps to the same PID and class). A dialog that a granted window owns, in the same process, is covered by that grant. This removes the confused-deputy problem (granted Notepad, acts on a bank tab), and it removes the TOCTOU risk on a recycled handle.
+- **Consent granularity, to avoid alert fatigue.** Capture needs no consent. The first action on a window opens the prompt, and later actions on that window do not. Injection into a process is a one-time, high-consent gate per target. After the DLL is in, do not prompt again per keystroke. Instead, keep the ongoing state visible (the shield), and log every action for later review. Prompt again only on a privilege escalation, a new process, a file change, or a system-setting change.
 - **Un-spoofable prompts.** The approval UI shows the resolved target: the real window title, the process image path, and a semantic description of the action. It renders where a controlled app cannot paint over it. If it did not, a controlled app could draw over the prompt and force its own approval.
-- **A kill switch that cannot fail.** A global hotkey on a key combination with a modifier (not plain Esc, see "The Esc handoff") releases every lock, ejects every DLL, and revokes every capability. It runs in the broker, on a dedicated thread, so a blocked hook cannot stop it.
-- **Time-boxing and an audit log.** Capabilities expire on their own. A wallpaper change is one log entry. An injection is a prominent one. The whole session is replayable.
+- **A kill switch that cannot fail.** A global hotkey on Win+Shift+Esc (not plain Esc, see "The Esc handoff") releases every lock, ejects every DLL, and revokes every capability. It runs in the broker, on a dedicated thread, so a blocked hook cannot stop it.
+- **Time-boxing and an audit log.** A grant lasts for the session by default: until the server stops, the person revokes it, or the kill switch fires. The person will pick a shorter time in a settings window, and capabilities then expire on their own. A wallpaper change is one log entry. An injection is a prominent one. The whole session is replayable.
 
 One blunt fact shapes this design. An injected DLL that fakes focus and posts keystrokes is, mechanically, the same capability that a keylogger or an input injector uses. Nothing in the code tells them apart. The legitimacy lives entirely in the consent model, the visible indicators, the audit trail, and the fact that this is the person's own machine. So make these four things central to the design, not additions on top. Also code-sign the broker and the DLLs, so EDR treats them as known. Expect to whitelist them anyway.
 
@@ -321,7 +321,7 @@ The stack is a Rust core with a Slint UI. Every component, from the broker to bo
 
 **UI layer: Slint.** Slint draws the Control UI only. Its markup compiles to Rust, so the UI shares types with the core and ships in the same binary with no runtime. Where Slint does not expose a window style a prompt needs, take the HWND from Slint's winit backend and set the style through the windows crate. Exclude the broker's own windows from every action tier, so Claude cannot approve its own prompt through UIA.
 
-The shield stays raw Win32 and DirectComposition. It is a set of layered, per-target windows. They catch clicks and move on every WinEvent, which is not a job for a UI toolkit.
+The shield stays raw Win32. It is a set of layered, per-target windows, drawn with UpdateLayeredWindow for now; DirectComposition can replace that if the drawn cursor needs it. They catch clicks and move on every WinEvent, which is not a job for a UI toolkit.
 
 **Why not C#.** C# has the best COM story on Windows: `dynamic` makes late-bound IDispatch calls into the Shell and Office object models trivial. That one gain does not pay for the rest:
 

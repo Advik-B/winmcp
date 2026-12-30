@@ -1,6 +1,8 @@
 //! One frame of a window through Windows.Graphics.Capture. It works when the
 //! window is behind other windows, but not when it is minimized.
 
+pub mod marks;
+
 use std::io::Cursor;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -143,6 +145,32 @@ pub fn encode_png(img: &RgbaImage, max_edge: u32) -> Result<Png, FrameError> {
         width,
         height,
         scale: width as f32 / img.width().max(1) as f32,
+    })
+}
+
+/// [`encode_png`] with numbered marks on `elements`, drawn after the shrink
+/// so the labels stay readable. `window` is the screen rect the frame shows.
+pub fn encode_marked(
+    img: &RgbaImage,
+    max_edge: u32,
+    elements: &[winmcp_core::Element],
+    window: winmcp_core::Rect,
+) -> Result<Png, FrameError> {
+    let (width, height) = fit(img.width(), img.height(), max_edge);
+    let mut small = if (width, height) == img.dimensions() {
+        img.clone()
+    } else {
+        image::imageops::resize(img, width, height, FilterType::Lanczos3)
+    };
+    let scale = width as f32 / img.width().max(1) as f32;
+    marks::annotate(&mut small, elements, window, scale);
+    let mut out = Cursor::new(Vec::new());
+    small.write_to(&mut out, ImageFormat::Png)?;
+    Ok(Png {
+        bytes: out.into_inner(),
+        width,
+        height,
+        scale,
     })
 }
 

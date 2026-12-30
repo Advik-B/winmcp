@@ -116,8 +116,19 @@ fn run(el: &UIElement, action: &Action) -> Result<String, Step> {
         }
         Action::Toggle => {
             let p = pattern::<UITogglePattern>(el)?;
+            let before = p.get_toggle_state()?;
             p.toggle()?;
-            let state = match p.get_toggle_state()? {
+            // some providers, such as the Win32 check box proxy, toggle
+            // later, so a read right away still sees the old state
+            let mut now = p.get_toggle_state()?;
+            for _ in 0..20 {
+                if now != before {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                now = p.get_toggle_state()?;
+            }
+            let state = match now {
                 ToggleState::On => "on",
                 ToggleState::Off => "off",
                 _ => "indeterminate",

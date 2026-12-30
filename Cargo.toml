@@ -9,3 +9,8 @@ publish = false
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# the vision pre-processing (resizing, letterboxing, OCR crops) is far too
+# slow unoptimized, and debug builds of our own crates stay quick to compile
+[profile.dev.package."*"]
+opt-level = 3

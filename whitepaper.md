@@ -169,6 +169,16 @@ Use the IDesktopWallpaper COM interface, not the old SystemParametersInfo call. 
 
 The server matches the theme to the new wallpaper. It picks the accent colour from the wallpaper's main colour, and it picks light or dark mode from the wallpaper's brightness. Windows has no write API for these, so the server writes the per-user values that Settings itself writes: `AppsUseLightTheme` and `SystemUsesLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, and the accent colour and palette under `HKCU\Software\Microsoft\Windows\DWM` and `...\Explorer\Accent`. Then it broadcasts WM\_SETTINGCHANGE with `ImmersiveColorSet`, so open apps redraw. This needs no UI, no focus, and no injection.
 
+`arrange` with `set_theme` carries it. Apps and Windows itself (the taskbar, Start, and the notification area) take their mode apart, as in Settings' Custom option: each is `light`, `dark`, or `wallpaper`, which is light when the primary monitor's wallpaper has a mean Lab lightness of 60 or more. The accent comes from one of three places:
+
+- An exact colour, `#rrggbb`.
+- `wallpaper`: the server's pick. It clusters the scaled-down wallpaper in Lab with k-means, and takes the cluster that is both common and vivid, skipping near black and near white. A grey picture gives a grey accent. The colour is then pulled into an OKLCH lightness of 0.45 to 0.75, so it stays readable.
+- `auto`: Windows' own Automatic accent (`AutoColorization`). Windows picks the colour, and picks again on every wallpaper change.
+
+For an exact or `wallpaper` accent, the server also writes `AccentPalette`, the seven shades Windows keeps next to the accent. Windows does not document how it builds them, so the shades step in OKLCH lightness and chroma by the amounts that Windows' palette for its default blue steps by. They come close for that blue; Windows also turns the hue of the lighter shades a little, which the server leaves out. Claude can also show the accent on Start and the taskbar, and on title bars (the two `ColorPrevalence` values). Windows shows it on the taskbar only while Windows itself is dark.
+
+All values go in one registry transaction, so a change is all or nothing, and the undo record holds all eleven values as they were, including the ones that did not exist.
+
 The theme is its own kind of system setting, so its first change opens its own consent prompt (see "Permission and trust model"). The server records the old values in the undo history first, so the person can undo the change in one step.
 
 ## Background focus and foreground control

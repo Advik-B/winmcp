@@ -227,14 +227,30 @@ impl History {
     }
 }
 
-/// Puts back what `change` replaced. Returns a note for each part it could
-/// not, such as an icon that was deleted since.
-pub fn undo(change: &Change) -> Result<Vec<String>, SceneError> {
+/// What an undo did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Restored {
+    /// A note for each part it could not put back.
+    pub notes: Vec<String>,
+    /// True when a later try could put those parts back, such as a monitor
+    /// that is not plugged in. The change then stays in the history.
+    pub retry: bool,
+}
+
+/// Puts back what `change` replaced.
+pub fn undo(change: &Change) -> Result<Restored, SceneError> {
     crate::com::join_mta();
-    match &change.undo {
-        Undo::Icons(before) => Ok(desktop::restore(before)?),
-        Undo::Wallpaper(before) => wallpaper::restore(before),
-    }
+    Ok(match &change.undo {
+        // an icon that is gone is gone: there is nothing to retry
+        Undo::Icons(before) => Restored {
+            notes: desktop::restore(before)?,
+            retry: false,
+        },
+        Undo::Wallpaper(before) => {
+            let (notes, retry) = wallpaper::restore(before)?;
+            Restored { notes, retry }
+        }
+    })
 }
 
 #[cfg(test)]

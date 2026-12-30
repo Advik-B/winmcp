@@ -284,10 +284,13 @@ pub fn apply(
     Ok((was, notes))
 }
 
-/// Puts the wallpapers back. Returns a note for each part it could not.
-pub fn restore(was: &WallpaperBefore) -> Result<Vec<String>, SceneError> {
+/// Puts the wallpapers back. Returns a note for each part it could not, and
+/// whether a later try could do those parts (a monitor that is plugged back
+/// in), as opposed to never (a picture that is gone).
+pub fn restore(was: &WallpaperBefore) -> Result<(Vec<String>, bool), SceneError> {
     let dw = service()?;
     let mut notes = Vec::new();
+    let mut retry = false;
     let live: Vec<String> = device_paths(&dw)?.into_iter().map(|(p, _)| p).collect();
     for m in &was.monitors {
         if !live.contains(&m.device_path) {
@@ -295,6 +298,7 @@ pub fn restore(was: &WallpaperBefore) -> Result<Vec<String>, SceneError> {
                 "The monitor {} is not connected, so its wallpaper stays.",
                 m.device_path
             ));
+            retry = true;
             continue;
         }
         // a monitor the change did not touch keeps what it shows
@@ -325,8 +329,9 @@ pub fn restore(was: &WallpaperBefore) -> Result<Vec<String>, SceneError> {
         && let Err(e) = restart(&dw, show)
     {
         notes.push(format!("The slideshow could not restart: {e}."));
+        retry = true;
     }
-    Ok(notes)
+    Ok((notes, retry))
 }
 
 fn restart(dw: &IDesktopWallpaper, show: &Slideshow) -> Result<(), SceneError> {

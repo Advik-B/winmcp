@@ -50,7 +50,7 @@ Some apps expose no COM model, and their UIA tree is thin or wrong. A custom-dra
 The server takes a capture of the window through Windows.Graphics.Capture, so the window can stay in the background. It then runs two models on the image:
 
 - PaddleOCR reads the text and the bounding box of each text run.
-- A box-detection model finds the interactive regions (buttons, fields, list items, tabs, and icons), even when a region has no text.
+- A box-detection model finds the interactive regions (buttons, fields, list items, tabs, and icons), even when a region has no text. The model is OmniParser v2's `icon_detect_v3`, a YOLOv9-E detector trained on interactable regions. It ships only as TorchScript, so `tools/export_detector.py` exports it to ONNX once, at dev time.
 
 The server joins the text and the boxes into a map of the app. The map is a list of elements, and each element has a role guess, a label, and a rectangle. This map is a new sense in the world model, next to the UIA tree and the COM object model. It fills the gap for an app that the structured senses cannot describe.
 
@@ -60,7 +60,11 @@ Claude builds the map by exploration, in the way a person opens a new app for th
 
 ### The server re-uses the map
 
-The server caches the map, keyed by the set {process image path, window class, window size, DPI, theme}. On the next session with the same app, Claude loads the cached map and drives the app at once, with no new exploration. The server re-maps only the regions that change, which it finds from a diff of two captures. So the cost of vision falls to near zero after the first visit.
+The server caches the map, keyed by the set {process image path, window class, window size, DPI, theme}. The theme is the Windows app theme, light or dark. The server re-maps only the regions that change, which it finds from a diff of two captures in 32-pixel tiles. When more than half the frame changed, it maps the whole frame again. So the cost of vision falls to near zero after the first visit.
+
+WinMCP starts fresh for each Claude session, so a cache in memory would last only one conversation. The cache is therefore on disk too, in `%LOCALAPPDATA%\WinMCP\vision\`. By the person's choice it keeps everything: the map with the text it read, and the last frame. On the next session with the same app, the server loads both, diffs the new capture against the stored frame, and drives the app at once, with no model run when nothing changed.
+
+Every write to the disk cache goes through a redact pass. The pass will blank sensitive text, such as digit runs, email addresses, and password fields, in both the map and the frame. It is not built yet: for now it passes everything through, so the disk cache holds screen text as read.
 
 ### The map drives an action
 
@@ -74,7 +78,7 @@ The vision map does not break the world-model principle. The server does not rea
 
 ### Limits of the vision map
 
-The map is a best guess, not a truth from the OS. OCR can misread a label, and the detector can miss a control or merge two controls into one. A map is valid for one layout, one theme, and one DPI only, so a change to any of these forces a re-map. Use the vision map only when the structured senses fail, verify each action with a capture, and keep a handoff ready for a screen that the map cannot read. Run PaddleOCR and the detection model through a local runtime such as ONNX Runtime, and call them from Rust.
+The map is a best guess, not a truth from the OS. OCR can misread a label, and the detector can miss a control or merge two controls into one. A map is valid for one layout, one theme, and one DPI only, so a change to any of these forces a re-map. Use the vision map only when the structured senses fail, verify each action with a capture, and keep a handoff ready for a screen that the map cannot read. PaddleOCR (PP-OCRv6 small, through the `oar-ocr` crate) and the detector run through ONNX Runtime, called from Rust.
 
 ## Capture modes
 
@@ -95,10 +99,12 @@ All three modes work on a background window. The shield sets WDA\_EXCLUDEFROMCAP
 The element map takes its elements from the best sense that the app supports, in this order:
 
 1. The UIA tree. Windows exposes UIA through COM. Win32, WPF, WinForms, and UWP apps, such as Notepad, give a full tree.
-2. The COM object model, for apps that have one, such as Office.
+2. The COM object model, for apps that have one. The first adapter is the shell: it reads the desktop icons and the icons of an Explorer window, with their names and rects, through IFolderView2 (see "Desktop icons" below). Office comes next.
 3. The vision fallback. When the app gives no tree, or a thin tree, the server takes a frame and runs the PaddleOCR models on it. The models find the text runs and the control regions, and the server turns each box into an element. This is the vision map from the section above.
 
-Each element records its source: `uia`, `com`, or `vision`. A vision element also carries a confidence score, because it is a guess, not a truth from the OS. The server verifies each action on a vision element with a frame.
+Each element records its source: `uia`, `com`, or `vision`, and its id says the same: `e7` for UIA, `c3` for COM, and `v12` for vision. A vision element also carries a confidence score, because it is a guess, not a truth from the OS. The server verifies each action on a vision element with a frame. For now only UIA elements can be acted on.
+
+Without a `source` argument, the server merges the senses. It starts with UIA. It adds each COM element that no UIA element already shows, with the same name at the same place. Then, if the result is thin, it adds the vision elements. Claude can also pass `source` to use one sense only.
 
 ### PaddleOCR runs in-process
 
@@ -110,7 +116,9 @@ Each element records its source: `uia`, `com`, or `vision`. A vision element als
 
 This keeps WinMCP one signed binary set. It needs no Python install on the person's machine, it adds no IPC hop to each capture, and it gives EDR no spawned interpreter to flag.
 
-Open question: the threshold that marks a UIA tree as thin and starts the vision fallback, and whether the annotated frame draws numbered marks on the image.
+**Thin tree.** A map is thin when it has fewer than three named elements besides the window itself and its title bar. Every framed window has a title bar with named buttons and a System menu, so those say nothing about the app's own controls.
+
+**Marks.** The annotated frame draws numbered marks: an orange box and the element id on each element. A box that covers more than 40 percent of the window is a container, such as a pane, so it gets no mark, and the controls inside it stay visible.
 
 ## Action resolution tiers
 
@@ -268,7 +276,7 @@ This section names the assets, the trust boundaries, and the main threats. WinMC
 | Loss of control: a blocked hook or a stuck action stops the person from taking back the machine. | The kill switch runs in the broker on a dedicated thread. The first Esc pauses, and a hold aborts. |
 | The injection machinery is abused, or another tool cannot tell it from malware. | The g\_sessionActive flag is time-boxed and audited, the broker and DLLs are code-signed, and a resident DLL stays benign until an approved action. |
 | Input capture: the agent reads the person's foreground keystrokes. | The agent reads only granted windows, through UIA and window capture. It does not sit on the real input stream, which the shield enforces. |
-| A capture reads sensitive content on screen. | Capture needs no grant, by the person's choice: seeing is free, acting is not. The server audits every capture, and it does not keep a capture that holds sensitive text. |
+| A capture reads sensitive content on screen. | Capture needs no grant, by the person's choice: seeing is free, acting is not. The server audits every capture. The vision cache keeps maps and frames on disk, by the person's choice, behind a redact pass that will blank sensitive text. Until that pass is built, the cache keeps screen text as read. |
 
 ### Out of scope
 
@@ -364,7 +372,7 @@ Five questions are open for the implementation phase.
 - The capability-token schema and the broker/DLL IPC contract. This is the tricky part, with the bitness and the lifecycle.
 - The exact pause-and-abort state machine, and the session-resume semantics.
 - The apps to target first for the injection tier. The per-window-class probe results drive this choice.
-- The vision map: which app to test it on (Prism Launcher was the first idea, but it is a Qt 6 app, and Qt has its own UIA support, so check its tree first), which box-detection model to use, how to key and invalidate the map cache, and how to explore an app safely.
+- The vision map: which app to test it on (Prism Launcher was the first idea, but it is a Qt 6 app, and Qt has its own UIA support, so check its tree first), how to explore an app safely, and the rules of the redact pass.
 - The plan to code-sign the broker and both DLLs, and to whitelist them for EDR.
 
 ---

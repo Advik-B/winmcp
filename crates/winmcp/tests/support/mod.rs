@@ -5,6 +5,7 @@ use std::process::{Child, Command};
 
 use serde_json::Value;
 
+pub mod inproc;
 pub mod testwin;
 
 /// Keep in step with the smoke-test line in AGENTS.md.

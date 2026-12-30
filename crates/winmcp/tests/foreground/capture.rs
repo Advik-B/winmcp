@@ -1,16 +1,13 @@
-//! Tests that act on the real desktop. They are ignored by default and need
-//! approval: run them with `uv run tools/itest.py`.
-
-mod support;
+//! The control window opens, and capture sees a covered window.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::support::testwin::{Controls, GREEN, MAGENTA, TestWindow};
+use crate::support::{KillOnDrop, WINMCP, inspector, require_approval};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
-use support::testwin::{GREEN, MAGENTA, TestWindow};
-use support::{KillOnDrop, WINMCP, inspector, require_approval};
 use windows::Win32::Foundation::{FALSE, HWND, LPARAM, TRUE};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -148,7 +145,14 @@ fn capture_own_test_window() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 
     let title = format!("WinMCP capture test {}", std::process::id());
-    let target = TestWindow::open(&title, MAGENTA, Some("Press me"));
+    let target = TestWindow::open(
+        &title,
+        MAGENTA,
+        Controls {
+            button: true,
+            ..Controls::NONE
+        },
+    );
     // let DWM compose the first frame
     std::thread::sleep(Duration::from_millis(300));
 
@@ -189,7 +193,7 @@ fn capture_own_test_window() {
     assert_eq!(both.json[0]["window"]["id"], both.json[1]["window"]["id"]);
 
     // covered: another window on top, and the frame still shows the target
-    let cover = TestWindow::open(&format!("{title} cover"), GREEN, None);
+    let cover = TestWindow::open(&format!("{title} cover"), GREEN, Controls::NONE);
     cover.raise();
     std::thread::sleep(Duration::from_millis(300));
     let z = |id: String| {

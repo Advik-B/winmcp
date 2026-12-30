@@ -2,6 +2,7 @@
 //! the desktop icons and Explorer windows. Office has no adapter yet, because
 //! it cannot be tested here.
 
+pub mod desktop;
 pub mod dispatch;
 mod shell;
 
@@ -15,6 +16,8 @@ pub enum ComError {
     Shell(String),
     #[error("the shell does not know this window")]
     NotFound,
+    #[error("{0} is no longer on the desktop. Call `desktop` again")]
+    Gone(String),
 }
 
 /// Joins the calling thread to the COM MTA. S_FALSE (already in) is fine.

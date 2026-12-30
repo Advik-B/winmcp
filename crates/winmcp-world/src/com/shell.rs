@@ -9,7 +9,8 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, I
 use windows::Win32::UI::Shell::{
     CSIDL_DESKTOP, FOLDERVIEWMODE, FVM_ICON, FVM_SMALLICON, FVM_THUMBNAIL, FVM_TILE, IFolderView2,
     IShellBrowser, IShellItem, IShellView, IShellWindows, IWebBrowserApp, SID_STopLevelBrowser,
-    SIGDN_NORMALDISPLAY, SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+    SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SVGIO_ALLVIEW, SWC_DESKTOP,
+    SWFO_NEEDDISPATCH, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, FindWindowExW, GW_CHILD, GetClassNameW, GetClientRect, GetShellWindow,
@@ -39,19 +40,20 @@ pub fn kind(class: &str) -> Option<Kind> {
     }
 }
 
-/// The items of the folder view in `hwnd`, with screen rects. Empty when the
-/// view is in a mode without icon positions, such as Details.
-pub fn items(hwnd: HWND, kind: Kind) -> Result<Vec<Element>, ComError> {
+/// An open folder view, and where its item positions are measured from.
+pub(crate) struct View {
+    pub fv: IFolderView2,
+    /// The screen point of the list's client (0, 0). Item positions are
+    /// relative to it.
+    pub origin: POINT,
+    /// The list's client rect, in its own coordinates.
+    pub client: RECT,
+}
+
+/// Opens the folder view of the desktop, or of the Explorer window `hwnd`.
+pub(crate) fn open_view(hwnd: HWND, kind: Kind) -> Result<View, ComError> {
     let view = active_view(hwnd, kind)?;
     let fv: IFolderView2 = view.cast().map_err(shell("IFolderView2"))?;
-
-    let mode = FOLDERVIEWMODE(
-        unsafe { fv.GetCurrentViewMode() }.map_err(shell("GetCurrentViewMode"))? as i32,
-    );
-    if ![FVM_ICON, FVM_SMALLICON, FVM_THUMBNAIL, FVM_TILE].contains(&mode) {
-        return Ok(Vec::new());
-    }
-
     // positions are in the client area of the list inside SHELLDLL_DefView.
     // IOleWindow::GetWindow would name it, but it is an input-synchronous
     // call, and COM refuses those across processes. So walk the windows.
@@ -63,6 +65,21 @@ pub fn items(hwnd: HWND, kind: Kind) -> Result<Vec<Element>, ComError> {
         let _ = ClientToScreen(list, &mut origin);
         GetClientRect(list, &mut client).map_err(shell("GetClientRect"))?;
     }
+    Ok(View { fv, origin, client })
+}
+
+/// The items of the folder view in `hwnd`, with screen rects. Empty when the
+/// view is in a mode without icon positions, such as Details.
+pub fn items(hwnd: HWND, kind: Kind) -> Result<Vec<Element>, ComError> {
+    let View { fv, origin, client } = open_view(hwnd, kind)?;
+
+    let mode = FOLDERVIEWMODE(
+        unsafe { fv.GetCurrentViewMode() }.map_err(shell("GetCurrentViewMode"))? as i32,
+    );
+    if ![FVM_ICON, FVM_SMALLICON, FVM_THUMBNAIL, FVM_TILE].contains(&mode) {
+        return Ok(Vec::new());
+    }
+
     let mut cell = POINT::default();
     unsafe { fv.GetSpacing(&mut cell) }.map_err(shell("GetSpacing"))?;
 
@@ -98,7 +115,7 @@ pub fn items(hwnd: HWND, kind: Kind) -> Result<Vec<Element>, ComError> {
     Ok(out)
 }
 
-fn shell(step: &'static str) -> impl Fn(windows::core::Error) -> ComError {
+pub(crate) fn shell(step: &'static str) -> impl Fn(windows::core::Error) -> ComError {
     move |e| ComError::Shell(format!("{step}: {}", e.message()))
 }
 
@@ -176,7 +193,7 @@ unsafe extern "system" fn find_def_view(hwnd: HWND, lparam: LPARAM) -> BOOL {
     true.into()
 }
 
-fn position(fv: &IFolderView2, i: i32) -> windows::core::Result<POINT> {
+pub(crate) fn position(fv: &IFolderView2, i: i32) -> windows::core::Result<POINT> {
     unsafe {
         let pidl = fv.Item(i)?;
         let pos = fv.GetItemPosition(pidl);
@@ -185,9 +202,19 @@ fn position(fv: &IFolderView2, i: i32) -> windows::core::Result<POINT> {
     }
 }
 
-fn display_name(item: &IShellItem) -> windows::core::Result<String> {
+pub(crate) fn display_name(item: &IShellItem) -> windows::core::Result<String> {
+    name_of(item, SIGDN_NORMALDISPLAY)
+}
+
+/// The name that tells two items apart, such as a full file path, or
+/// `::{645FF040-...}` for the Recycle Bin.
+pub(crate) fn parsing_name(item: &IShellItem) -> windows::core::Result<String> {
+    name_of(item, SIGDN_DESKTOPABSOLUTEPARSING)
+}
+
+fn name_of(item: &IShellItem, kind: SIGDN) -> windows::core::Result<String> {
     unsafe {
-        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY)?;
+        let name = item.GetDisplayName(kind)?;
         let text = name.to_string().unwrap_or_default();
         CoTaskMemFree(Some(name.0 as *const _));
         Ok(text)

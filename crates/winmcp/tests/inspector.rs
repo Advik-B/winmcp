@@ -48,23 +48,38 @@ fn tools_list_is_portable() {
     }
 }
 
-// TODO: change this once capture does something
 #[test]
-fn capture_is_not_implemented_yet() {
+fn capture_without_window_lists() {
+    let run = inspector(&["--method", "tools/call", "--tool-name", "capture"]);
+    assert_eq!(run.code, 0, "{}", run.context());
+    let text = run.out["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let windows: serde_json::Value =
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {}", run.context()));
+    let windows = windows.as_array().expect("not a list");
+    for w in windows {
+        let id = w["id"].as_str().unwrap_or_default();
+        assert!(id.starts_with("0x"), "bad id in {w}");
+    }
+}
+
+#[test]
+fn capture_unknown_window_is_refused() {
     let run = inspector(&[
         "--method",
         "tools/call",
         "--tool-name",
         "capture",
         "--tool-arg",
-        "mode=frame",
+        "window=0x1",
     ]);
     assert_eq!(run.code, SERVER_SAID_NO, "{}", run.context());
     assert_eq!(run.error_code().as_deref(), Some("tool_is_error"));
     let text = run.out["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or_default();
-    assert!(text.contains("not implemented"), "{}", run.context());
+    assert!(text.contains("no capturable window"), "{}", run.context());
 }
 
 #[test]

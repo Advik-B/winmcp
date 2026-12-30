@@ -1,14 +1,10 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! The world model: a live, structured model of the desktop.
+//!
+//! See "A world model, not a screen scraper" in the whitepaper. Each module is
+//! one sense. They are empty until the tier-1 UIA work starts.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod com;
+pub mod inventory;
+pub mod scene;
+pub mod uia;
+pub mod vision;

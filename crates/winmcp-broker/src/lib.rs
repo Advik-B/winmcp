@@ -8,7 +8,7 @@ mod capabilities;
 mod kill;
 
 pub use audit::{AuditSink, MemoryAudit};
-pub use capabilities::{CapabilityStore, Denied};
+pub use capabilities::{CapabilityStore, Denied, GrantDuration};
 pub use kill::KillSwitch;
 
 use std::sync::Arc;

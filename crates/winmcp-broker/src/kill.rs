@@ -34,23 +34,26 @@ mod tests {
     use winmcp_core::Target;
 
     use super::*;
-    use crate::MemoryAudit;
+    use crate::{GrantDuration, MemoryAudit};
 
     #[test]
     fn trigger_revokes_and_logs() {
         let audit = Arc::new(MemoryAudit::default());
         let broker = Arc::new(Broker::new(audit.clone()));
         let target = Target {
+            hwnd: 0x70,
             pid: 7,
             image_path: "x.exe".into(),
             window_class: "X".into(),
         };
+        broker.capabilities.mint(
+            target.clone(),
+            "",
+            GrantDuration::For(SignedDuration::from_mins(1)),
+        );
         broker
             .capabilities
-            .mint(target.clone(), SignedDuration::from_mins(1));
-        broker
-            .capabilities
-            .mint(target, SignedDuration::from_mins(1));
+            .mint(target, "", GrantDuration::default());
 
         assert_eq!(KillSwitch::new(broker.clone()).trigger(), 2);
         assert!(broker.capabilities.is_empty());

@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::keep;
+
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
@@ -156,6 +158,10 @@ pub fn validate_image(path: &Path) -> Result<PathBuf, SceneError> {
 pub struct MonitorWallpaper {
     pub device_path: String,
     pub path: Option<PathBuf>,
+    /// A copy of the picture, for when `path` is gone by the time of the
+    /// undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<PathBuf>,
 }
 
 /// A slideshow as it was: its pictures and its timing.
@@ -185,14 +191,35 @@ pub struct WallpaperPlan {
     pub background: Option<COLORREF>,
 }
 
-fn before(dw: &IDesktopWallpaper) -> Result<WallpaperBefore, SceneError> {
-    let monitors = device_paths(dw)?
-        .into_iter()
-        .map(|(device_path, _)| MonitorWallpaper {
-            path: wallpaper_of(dw, &device_path),
+/// The state now. The pictures of the monitors in `changing` are copied to
+/// `keep_dir`, with a note for each one that cannot be.
+fn before(
+    dw: &IDesktopWallpaper,
+    changing: &[&str],
+    keep_dir: Option<&Path>,
+    notes: &mut Vec<String>,
+) -> Result<WallpaperBefore, SceneError> {
+    let mut monitors = Vec::new();
+    for (device_path, _) in device_paths(dw)? {
+        let path = wallpaper_of(dw, &device_path);
+        let mut kept = None;
+        if let Some(p) = &path
+            && changing.contains(&device_path.as_str())
+        {
+            kept = keep_dir.and_then(|dir| keep::keep(p, dir));
+            if kept.is_none() {
+                notes.push(format!(
+                    "The old wallpaper {} could not be kept, so an undo cannot bring it back.",
+                    p.display()
+                ));
+            }
+        }
+        monitors.push(MonitorWallpaper {
             device_path,
-        })
-        .collect();
+            path,
+            kept,
+        });
+    }
     let style = style(dw)?;
     let slideshow = if style.slideshow {
         slideshow(dw).ok()
@@ -229,10 +256,16 @@ fn slideshow(dw: &IDesktopWallpaper) -> Result<Slideshow, SceneError> {
     })
 }
 
-/// Applies the plan. Returns the state it replaced.
-pub fn apply(plan: &WallpaperPlan) -> Result<WallpaperBefore, SceneError> {
+/// Applies the plan. Returns the state it replaced, with copies of the old
+/// pictures in `keep_dir`, and a note for each picture it could not keep.
+pub fn apply(
+    plan: &WallpaperPlan,
+    keep_dir: Option<&Path>,
+) -> Result<(WallpaperBefore, Vec<String>), SceneError> {
     let dw = service()?;
-    let was = before(&dw)?;
+    let mut notes = Vec::new();
+    let changing: Vec<&str> = plan.set.iter().map(|(_, d, _)| d.as_str()).collect();
+    let was = before(&dw, &changing, keep_dir, &mut notes)?;
     for (_, device_path, image) in &plan.set {
         unsafe {
             dw.SetWallpaper(
@@ -248,7 +281,7 @@ pub fn apply(plan: &WallpaperPlan) -> Result<WallpaperBefore, SceneError> {
     if let Some(c) = plan.background {
         unsafe { dw.SetBackgroundColor(c) }.map_err(err("SetBackgroundColor"))?;
     }
-    Ok(was)
+    Ok((was, notes))
 }
 
 /// Puts the wallpapers back. Returns a note for each part it could not.
@@ -264,17 +297,22 @@ pub fn restore(was: &WallpaperBefore) -> Result<Vec<String>, SceneError> {
             ));
             continue;
         }
-        let image = match &m.path {
-            Some(p) if !p.is_file() => {
+        // a monitor the change did not touch keeps what it shows
+        if wallpaper_of(&dw, &m.device_path) == m.path {
+            continue;
+        }
+        let image = match (&m.path, &m.kept) {
+            (Some(p), _) if p.is_file() => HSTRING::from(p.as_path()),
+            (Some(_), Some(k)) if k.is_file() => HSTRING::from(k.as_path()),
+            (Some(p), _) => {
                 notes.push(format!(
-                    "{} is gone, so that monitor keeps its wallpaper.",
+                    "{} is gone and no copy was kept, so that monitor keeps its wallpaper.",
                     p.display()
                 ));
                 continue;
             }
-            Some(p) => HSTRING::from(p.as_path()),
             // an empty path shows the background colour
-            None => HSTRING::new(),
+            (None, _) => HSTRING::new(),
         };
         unsafe { dw.SetWallpaper(&HSTRING::from(m.device_path.as_str()), &image) }
             .map_err(err("SetWallpaper"))?;

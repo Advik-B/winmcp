@@ -6,10 +6,11 @@
 //! `apply_*` makes the change and returns the state it replaced, for undo.
 
 pub mod icons;
+pub mod keep;
 pub mod monitors;
 pub mod wallpaper;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::POINT;
 use winmcp_core::{GridCell, IconLayout, Monitor, Scene, Size, WallpaperPosition};
@@ -203,10 +204,14 @@ pub fn plan_wallpapers(
     Ok(plan)
 }
 
-/// Changes the wallpapers. Returns the state it replaced.
-pub fn apply_wallpapers(plan: &WallpaperPlan) -> Result<WallpaperBefore, SceneError> {
+/// Changes the wallpapers. Returns the state it replaced, with copies of the
+/// old pictures in `keep_dir`, and a note for each one it could not keep.
+pub fn apply_wallpapers(
+    plan: &WallpaperPlan,
+    keep_dir: Option<&Path>,
+) -> Result<(WallpaperBefore, Vec<String>), SceneError> {
     com::join_mta();
-    wallpaper::apply(plan)
+    wallpaper::apply(plan, keep_dir)
 }
 
 #[cfg(test)]

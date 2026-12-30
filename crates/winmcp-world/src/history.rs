@@ -9,6 +9,7 @@
 //! u5, then u4, then u3, so the state stays consistent. A change that is
 //! undone leaves the history. There is no redo yet.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -18,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use winmcp_core::{ChangeInfo, SettingKind};
 
 use crate::com::desktop::{self, IconsBefore};
-use crate::scene::SceneError;
 use crate::scene::wallpaper::{self, WallpaperBefore};
+use crate::scene::{SceneError, keep};
 
 /// Older changes than this are dropped.
 pub const KEEP: usize = 50;
@@ -95,6 +96,26 @@ impl History {
         }
     }
 
+    /// Where the copies of old wallpaper pictures go.
+    pub fn images(&self) -> Option<PathBuf> {
+        self.dir.as_ref().map(|d| d.join("images"))
+    }
+
+    /// Deletes the picture copies that no change in the history needs.
+    fn sweep(&self) {
+        let Some(images) = self.images() else { return };
+        let needed: HashSet<PathBuf> = self
+            .numbers()
+            .into_iter()
+            .filter_map(|n| self.load(n))
+            .flat_map(|c| match c.undo {
+                Undo::Wallpaper(w) => w.monitors.into_iter().filter_map(|m| m.kept).collect(),
+                Undo::Icons(_) => Vec::new(),
+            })
+            .collect();
+        keep::sweep(&images, &needed);
+    }
+
     fn dir(&self) -> Result<&PathBuf, HistoryError> {
         self.dir.as_ref().ok_or(HistoryError::NoDir)
     }
@@ -161,6 +182,7 @@ impl History {
         for old in numbers.iter().take(numbers.len().saturating_sub(KEEP)) {
             let _ = fs::remove_file(dir.join(file_name(*old)));
         }
+        self.sweep();
         Ok(change.id)
     }
 
@@ -197,9 +219,11 @@ impl History {
     pub fn forget(&self, id: &str) -> Result<(), HistoryError> {
         let n = number(id).ok_or_else(|| HistoryError::NoChange(id.to_owned()))?;
         match fs::remove_file(self.dir()?.join(file_name(n))) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
         }
+        self.sweep();
+        Ok(())
     }
 }
 
@@ -297,6 +321,32 @@ mod tests {
         fs::write(dir.join(file_name(2)), "not json").unwrap();
         assert_eq!(h.push(SettingKind::Wallpaper, "b", icons(1)).unwrap(), "u3");
         assert_eq!(h.list().len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn copies_go_with_their_change() {
+        let (h, dir) = temp();
+        let images = h.images().unwrap();
+        fs::create_dir_all(&images).unwrap();
+        let kept = images.join("0123.png");
+        fs::write(&kept, "picture").unwrap();
+        fs::write(images.join("orphan.png"), "old").unwrap();
+        let undo = Undo::Wallpaper(WallpaperBefore {
+            monitors: vec![crate::scene::wallpaper::MonitorWallpaper {
+                device_path: "d".into(),
+                path: Some(r"C:\gone.jpg".into()),
+                kept: Some(kept.clone()),
+            }],
+            position: winmcp_core::WallpaperPosition::Fill,
+            background: "#000000".into(),
+            slideshow: None,
+        });
+        let id = h.push(SettingKind::Wallpaper, "set", undo).unwrap();
+        assert!(kept.is_file());
+        assert!(!images.join("orphan.png").exists());
+        h.forget(&id).unwrap();
+        assert!(!kept.exists());
         let _ = fs::remove_dir_all(dir);
     }
 

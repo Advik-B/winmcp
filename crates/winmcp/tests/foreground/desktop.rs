@@ -158,3 +158,56 @@ async fn set_a_wallpaper_and_undo() {
     assert_eq!(back["wallpaper"], before["wallpaper"]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "foreground: run with uv run tools/itest.py"]
+async fn set_a_theme_and_undo() {
+    require_approval();
+    let server = InProc::start().await;
+    let before = scene(&server).await["theme"].clone();
+    let flip = if before["apps"] == "dark" {
+        "light"
+    } else {
+        "dark"
+    };
+    let accent = if before["accent"] == "#c42b1c" {
+        "#107c10"
+    } else {
+        "#c42b1c"
+    };
+    let title_bars = !before["accent_on_title_bars"].as_bool().unwrap();
+
+    let set = server
+        .call(
+            "arrange",
+            json!({ "action": "set_theme", "apps": flip, "accent": accent,
+                    "accent_on_title_bars": title_bars }),
+        )
+        .await;
+    assert!(!set.error, "{}", set.text());
+    let first = change_id(&set);
+    let after = scene(&server).await["theme"].clone();
+    assert_eq!(after["apps"], flip);
+    assert_eq!(after["system"], before["system"]);
+    assert_eq!(after["accent"], accent);
+    assert_eq!(after["automatic_accent"], false);
+    assert_eq!(after["accent_on_title_bars"], title_bars);
+    // long enough to see the change
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+    let auto = server
+        .call(
+            "arrange",
+            json!({ "action": "set_theme", "accent": "auto" }),
+        )
+        .await;
+    assert!(!auto.error, "{}", auto.text());
+    assert_eq!(scene(&server).await["theme"]["automatic_accent"], true);
+
+    // both changes at once, newest first
+    let undone = server
+        .call("arrange", json!({ "action": "undo", "change": first }))
+        .await;
+    assert!(!undone.error, "{}", undone.text());
+    assert_eq!(scene(&server).await["theme"], before, "{}", undone.text());
+}

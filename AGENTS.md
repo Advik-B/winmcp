@@ -1,0 +1,37 @@
+# AGENTS.md
+
+WinMCP is a consent-gated computer-use MCP server for Windows, written in Rust. The design is in `whitepaper.md`. Read it before you change how the server acts on windows.
+
+## Setup
+
+You need rustup, uv, and Visual Studio Build Tools with the Windows SDK. Everything else is pinned in `tools.lock.json`:
+
+```
+uv run tools/fetch.py
+```
+
+This puts the tools in `.tools/`, and their executables in `.tools/bin/`. `rust-toolchain.toml` pins Rust, and rustup picks it up on its own.
+
+Build: `cargo build`. The hook DLL also needs 32-bit, so check `cargo build --target i686-pc-windows-msvc` too.
+Test: `.tools/bin/cargo-nextest nextest run`. Licence and advisory check: `.tools/bin/cargo-deny check`.
+Format with `cargo fmt` before you commit.
+
+## Commits
+
+- Commit as the git user (`git config user.name` and `user.email`). Do not credit the model or the inference provider anywhere: no `Co-Authored-By` trailers, no "generated with" lines, and nothing like that in PRs, code or docs.
+- Commit often, as you go. You do not need approval for a commit. Ask before every push or deploy.
+- Keep the subject short and human. People skim these. The form is `type(scope): Did X which does Y`, for example `feat(shield): Added the Esc handoff which pauses the session`.
+- If you need to say more, put it in the body, not the subject.
+- One module per commit. Keep changes surgical.
+
+## Scripts
+
+Write scripts in Python and run them with `uv run`. Do not write shell, PowerShell or batch scripts. Use the standard library where you can, and declare any dependency in a PEP 723 header so that `uv run` installs it.
+
+## Files
+
+Keep files under about 600 lines. When a file grows past that, split it into a folder by responsibility.
+
+## Docs
+
+Write docs in simple technical English, for humans. Use short sentences and one name per thing. The README is for users: what WinMCP does, how to install it, and how to use it. Put developer detail somewhere else.

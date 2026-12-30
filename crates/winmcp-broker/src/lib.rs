@@ -1,14 +1,45 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+//! The broker: grants, the audit log and the kill switch.
+//!
+//! See "Permission and trust model" in the whitepaper. The Control UI and the
+//! IPC to the injected DLLs will also live in the broker process.
+
+mod audit;
+mod capabilities;
+mod kill;
+
+pub use audit::{AuditSink, MemoryAudit};
+pub use capabilities::{CapabilityStore, Denied};
+pub use kill::KillSwitch;
+
+use std::sync::Arc;
+
+use winmcp_core::{AuditEntry, CapabilityId, Outcome};
+
+/// What the other components get a handle to.
+pub struct Broker {
+    pub capabilities: CapabilityStore,
+    audit: Arc<dyn AuditSink>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl Broker {
+    pub fn new(audit: Arc<dyn AuditSink>) -> Self {
+        Self {
+            capabilities: CapabilityStore::default(),
+            audit,
+        }
+    }
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+    pub fn record(
+        &self,
+        capability: Option<CapabilityId>,
+        action: impl Into<String>,
+        outcome: Outcome,
+    ) {
+        self.audit.record(AuditEntry {
+            at: jiff::Timestamp::now(),
+            capability,
+            action: action.into(),
+            outcome,
+        });
     }
 }

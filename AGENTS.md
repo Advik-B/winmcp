@@ -8,9 +8,12 @@ You need rustup, uv, Node 24, and Visual Studio Build Tools with the Windows SDK
 
 ```
 uv run tools/fetch.py
+uv run tools/export_detector.py
 ```
 
 This puts the tools in `.tools/`, and their executables in `.tools/bin/`. `rust-toolchain.toml` pins Rust, and rustup picks it up on its own.
+
+The box detector for the vision map ships only as TorchScript, so `export_detector.py` turns it into ONNX once. It installs torch, about 230 MB, on its first run. Nothing calls Python at runtime.
 
 Build: `cargo build`. The hook DLL also needs 32-bit, so check `cargo build --target i686-pc-windows-msvc` too.
 Test: `.tools/bin/cargo-nextest nextest run`. Licence and advisory check: `.tools/bin/cargo-deny check`.

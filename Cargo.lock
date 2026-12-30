@@ -6242,6 +6242,13 @@ dependencies = [
 [[package]]
 name = "winmcp-shield"
 version = "0.1.0"
+dependencies = [
+ "tracing",
+ "windows 0.101.0",
+ "winmcp-broker",
+ "winmcp-core",
+ "winmcp-world",
+]
 
 [[package]]
 name = "winmcp-ui"

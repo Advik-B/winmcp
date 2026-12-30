@@ -2,13 +2,13 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Run the foreground tests, asking before each one.
+"""Run the foreground tests, after one question for the whole set.
 
 uv run tools/itest.py
 
 Foreground tests act on the real desktop: they open windows, and later ones
-will click and type. Each one runs only if you answer y. There is no flag to
-skip the questions, because the answers are the approval.
+will click and type. The script lists them and runs them all if you answer y.
+There is no flag to skip the question, because the answer is the approval.
 """
 
 import json
@@ -50,9 +50,9 @@ def foreground_tests() -> list[str]:
     return sorted(names)
 
 
-def ask(name: str) -> bool:
+def ask() -> bool:
     try:
-        answer = input(f"  {name}\n  Run it? [y/N] ")
+        answer = input("Run them all? [y/N] ")
     except EOFError:
         # no terminal to ask on, so nobody approved it
         print()
@@ -70,13 +70,16 @@ def main() -> int:
         print("no foreground tests")
         return 0
 
-    print("These tests act on your real desktop. Answer y to run one.\n")
-    approved = [t for t in tests if ask(t)]
-    if not approved:
+    print("These tests act on your real desktop:\n")
+    for t in tests:
+        print(f"  {t}")
+    print()
+    if not ask():
         print("nothing approved, nothing run")
         return 0
 
-    picked = " | ".join(f"test(={t})" for t in approved)
+    # name the listed tests, so one added after the question never runs
+    picked = " | ".join(f"test(={t})" for t in tests)
     env = dict(os.environ, WINMCP_FOREGROUND="1")
     run = nextest(
         "run",

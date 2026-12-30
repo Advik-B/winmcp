@@ -5,7 +5,7 @@ use rmcp::service::RunningService;
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::json;
 use winmcp_broker::{Broker, MemoryAudit};
-use winmcp_core::Outcome;
+use winmcp_core::{Outcome, WindowInfo};
 use winmcp_mcp::WinMcp;
 
 #[derive(Default)]
@@ -60,21 +60,75 @@ async fn lists_capture_with_its_modes() -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn call_capture(
+    client: &RunningService<RoleClient, Client>,
+    args: serde_json::Value,
+) -> anyhow::Result<rmcp::model::CallToolResult> {
+    let mut params = CallToolRequestParams::new("capture");
+    params.arguments = args.as_object().cloned();
+    Ok(client.call_tool(params).await?)
+}
+
+fn text(res: &rmcp::model::CallToolResult) -> String {
+    res.content
+        .iter()
+        .find_map(|c| c.as_text().map(|t| t.text.clone()))
+        .unwrap_or_default()
+}
+
 #[tokio::test]
-async fn capture_is_refused_and_audited() -> anyhow::Result<()> {
+async fn capture_without_window_lists() -> anyhow::Result<()> {
     let audit = Arc::new(MemoryAudit::default());
     let (client, server) = connect(audit.clone()).await?;
 
-    let args = json!({ "mode": "frame" }).as_object().cloned();
-    let mut params = CallToolRequestParams::new("capture");
-    params.arguments = args;
-    let res = client.call_tool(params).await?;
-    assert_eq!(res.is_error, Some(true));
+    // the mode does not matter without a window
+    let res = call_capture(&client, json!({ "mode": "frame" })).await?;
+    assert_ne!(res.is_error, Some(true), "{}", text(&res));
+    let windows: Vec<WindowInfo> = serde_json::from_str(&text(&res))?;
+    for (i, w) in windows.iter().enumerate() {
+        assert_eq!(w.z, i as u32);
+    }
 
     let entries = audit.entries();
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].action, "capture Frame");
+    assert_eq!(entries[0].action, "capture list");
+    assert_eq!(entries[0].outcome, Outcome::Done);
+
+    client.cancel().await?;
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn capture_unknown_window_is_refused() -> anyhow::Result<()> {
+    let audit = Arc::new(MemoryAudit::default());
+    let (client, server) = connect(audit.clone()).await?;
+
+    let res = call_capture(&client, json!({ "mode": "frame", "window": "0x1" })).await?;
+    assert_eq!(res.is_error, Some(true));
+    assert!(
+        text(&res).contains("no capturable window"),
+        "{}",
+        text(&res)
+    );
+
+    let entries = audit.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].action, "capture frame 0x1");
     assert!(matches!(entries[0].outcome, Outcome::Failed(_)));
+
+    client.cancel().await?;
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn capture_bad_id_is_refused() -> anyhow::Result<()> {
+    let (client, server) = connect(Arc::default()).await?;
+
+    let res = call_capture(&client, json!({ "window": "nope" })).await?;
+    assert_eq!(res.is_error, Some(true));
+    assert!(text(&res).contains("not a window id"), "{}", text(&res));
 
     client.cancel().await?;
     server.await??;

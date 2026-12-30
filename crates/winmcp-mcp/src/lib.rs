@@ -4,33 +4,22 @@
 //! action tier and checks the grant sits behind these handlers. See "Action
 //! resolution tiers" in the whitepaper.
 
+mod capture;
+
 use std::sync::Arc;
 
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::transport::stdio;
 use rmcp::{ErrorData, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
-use schemars::JsonSchema;
-use serde::Deserialize;
 use winmcp_broker::Broker;
-use winmcp_core::{CaptureMode, Outcome};
+
+pub use capture::CaptureArgs;
 
 const INSTRUCTIONS: &str = "WinMCP works on the person's own Windows desktop, in the \
-background. Use `capture` with mode `elements` to see what you can act on. Every \
-high-risk action needs the person's consent.";
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct CaptureArgs {
-    /// `elements` (the default) to act on the app, `frame` to see pixels, or
-    /// `annotated` for both with shared element ids.
-    #[serde(default)]
-    pub mode: CaptureMode,
-    /// The window to capture. Leave it out to list the windows you can capture.
-    // a plain string in the schema: some clients reject a ["string", "null"] type
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub window: Option<String>,
-}
+background. Call `capture` without a window to list the windows, then call it with a \
+window id and mode `elements` to see what you can act on. Every high-risk action needs \
+the person's consent.";
 
 #[derive(Clone)]
 pub struct WinMcp {
@@ -43,20 +32,17 @@ impl WinMcp {
         Self { broker }
     }
 
-    #[tool(description = "Capture a window as a frame, an element map or both. \
-        The element map is the default, because you act on elements, not pixels.")]
+    #[tool(
+        description = "List the windows, or capture one as a frame (an image), \
+        an element map, or both. Leave out `window` to get the list with each window's \
+        id. The element map is the default mode, because you act on elements, not pixels. \
+        Element and window rects are in screen pixels."
+    )]
     async fn capture(
         &self,
         Parameters(args): Parameters<CaptureArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        // TODO: resolve the window and check the grant once the world model has an inventory
-        let msg = "capture is not implemented yet";
-        self.broker.record(
-            None,
-            format!("capture {:?}", args.mode),
-            Outcome::Failed(msg.into()),
-        );
-        Ok(CallToolResult::error(vec![ContentBlock::text(msg)]))
+        capture::capture(&self.broker, args).await
     }
 }
 

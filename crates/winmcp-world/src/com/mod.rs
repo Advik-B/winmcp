@@ -6,6 +6,8 @@ pub mod desktop;
 pub mod dispatch;
 mod shell;
 
+pub(crate) use shell::parsing_name;
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use winmcp_core::{Element, WindowInfo};

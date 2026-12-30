@@ -4,11 +4,13 @@
 # ///
 """Run the foreground tests, after one question for the whole set.
 
-uv run tools/itest.py
+uv run tools/itest.py [WORD]
 
 Foreground tests act on the real desktop: they open windows, and later ones
 will click and type. The script lists them and runs them all if you answer y.
 There is no flag to skip the question, because the answer is the approval.
+
+With WORD, only the tests whose name contains it are listed and run.
 """
 
 import json
@@ -19,7 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NEXTEST = ROOT / ".tools" / "bin" / "cargo-nextest.exe"
-FILTER = "binary(foreground)"
+# window_host is a helper that the other tests start, not a test
+FILTER = "binary(foreground) & !test(=window_host)"
 
 
 def nextest(*args: str, **kw) -> subprocess.CompletedProcess:
@@ -65,9 +68,10 @@ def main() -> int:
         print("cargo-nextest is missing, run `uv run tools/fetch.py` first")
         return 1
 
-    tests = foreground_tests()
+    word = sys.argv[1] if len(sys.argv) > 1 else ""
+    tests = [t for t in foreground_tests() if word in t]
     if not tests:
-        print("no foreground tests")
+        print("no foreground tests" + (f" match {word!r}" if word else ""))
         return 0
 
     print("These tests act on your real desktop:\n")

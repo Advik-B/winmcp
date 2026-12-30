@@ -5,6 +5,18 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+rmcp = { version = "3.17.1", features = ["transport-io"] }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+tracing = "0.1.45"
+winmcp-broker = { version = "0.1.0", path = "../winmcp-broker" }
+winmcp-core = { version = "0.1.0", path = "../winmcp-core" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+rmcp = { version = "3.17.1", features = ["client"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread"] }

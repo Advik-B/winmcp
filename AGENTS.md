@@ -22,7 +22,7 @@ The tests in `crates/winmcp/tests/inspector.rs` drive `winmcp.exe` through the p
 npx --yes @modelcontextprotocol/inspector@2.21.0 --cli target/debug/winmcp.exe --method tools/list --strict
 ```
 
-The foreground tests in `crates/winmcp/tests/foreground.rs` act on the real desktop. They are ignored by default. Run them with `uv run tools/itest.py`, which asks before each one. Agents must ask the person before running them, and must never set `WINMCP_FOREGROUND` themselves.
+The foreground tests in `crates/winmcp/tests/foreground.rs` act on the real desktop. They are ignored by default. Run them with `uv run tools/itest.py`, which lists them and asks once for the whole set. Agents must ask the person before running them, and must never set `WINMCP_FOREGROUND` themselves.
 
 When you add the `ort` crate, use `cargo add ort --no-default-features` and point it at `.tools/onnxruntime`. Its default `download-binaries` feature fetches its own ONNX Runtime and ignores the one in the lock.
 

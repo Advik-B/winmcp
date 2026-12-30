@@ -12,7 +12,8 @@ pub enum CaptureMode {
     /// The element map: a list of elements Claude can act on.
     #[default]
     Elements,
-    /// A frame and the element map from the same instant, with shared ids.
+    /// A frame and the element map from the same instant. Each element's box
+    /// and id are drawn on the frame.
     Annotated,
 }
 
@@ -38,6 +39,8 @@ pub struct Rect {
 /// One entry of an element map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Element {
+    /// `e7` for UIA, `c3` for COM and `v12` for vision. An id holds until the
+    /// next capture of the same window.
     pub id: String,
     pub role: String,
     pub name: String,

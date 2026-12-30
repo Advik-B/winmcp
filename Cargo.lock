@@ -6218,7 +6218,6 @@ dependencies = [
  "winmcp-mcp",
  "winmcp-shield",
  "winmcp-ui",
- "winmcp-world",
 ]
 
 [[package]]

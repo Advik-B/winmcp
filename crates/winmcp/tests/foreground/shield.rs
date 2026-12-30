@@ -3,10 +3,10 @@
 
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_HWNDPREV, GetWindow, GetWindowRect, IsWindowVisible, PostMessageW, WM_LBUTTONDOWN,
 };
-use winmcp_world::inventory::frame_bounds;
 
 use crate::eventually;
 use crate::support::inproc::{InProc, element};
@@ -43,13 +43,21 @@ fn visible(h: HWND) -> bool {
     unsafe { IsWindowVisible(h) }.as_bool()
 }
 
+/// The shield covers the target's visible frame, the DWM bounds without the
+/// invisible resize border.
 fn on_target(shield: HWND, target: HWND) -> bool {
     let mut r = RECT::default();
-    let _ = unsafe { GetWindowRect(shield, &mut r) };
-    let Some(f) = frame_bounds(target) else {
-        return false;
-    };
-    (r.left, r.top, r.right - r.left, r.bottom - r.top) == (f.x, f.y, f.width, f.height)
+    let mut f = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(shield, &mut r);
+        let ok = DwmGetWindowAttribute(
+            target,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut f as *mut RECT as *mut _,
+            size_of::<RECT>() as u32,
+        );
+        ok.is_ok() && r == f
+    }
 }
 
 fn button() -> Controls {

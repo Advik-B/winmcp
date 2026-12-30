@@ -13,3 +13,6 @@ winmcp-core = { version = "0.1.0", path = "../winmcp-core" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.55.1", features = ["macros", "rt"] }

@@ -5,12 +5,14 @@
 
 mod audit;
 mod capabilities;
+mod gate;
 mod kill;
 mod ports;
 mod session;
 
 pub use audit::{AuditSink, MemoryAudit};
 pub use capabilities::{CapabilityStore, Denied, GrantDuration};
+pub use gate::{PROMPT_TIMEOUT, Refusal};
 pub use kill::KillSwitch;
 pub use ports::{ApprovalRequest, Approver, Decision, DenyAll, NoShields, Shields};
 
@@ -27,6 +29,7 @@ pub struct Broker {
     approver: OnceLock<Arc<dyn Approver>>,
     shields: OnceLock<Arc<dyn Shields>>,
     session: session::Session,
+    prompt_lock: tokio::sync::Mutex<()>,
 }
 
 impl Broker {
@@ -37,6 +40,7 @@ impl Broker {
             approver: OnceLock::new(),
             shields: OnceLock::new(),
             session: Default::default(),
+            prompt_lock: Default::default(),
         }
     }
 

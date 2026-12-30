@@ -4,6 +4,7 @@
 //! one sense. They are empty until the tier-1 UIA work starts.
 
 pub mod com;
+pub mod frame;
 pub mod inventory;
 pub mod scene;
 pub mod uia;

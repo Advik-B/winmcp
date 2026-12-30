@@ -1,0 +1,6 @@
+# Foreground tests open real windows on the real desktop. They are #[ignore]d,
+# and tools/itest.py runs the approved ones with this profile.
+[profile.foreground]
+# one window at a time
+test-threads = 1
+slow-timeout = { period = "30s", terminate-after = 2 }

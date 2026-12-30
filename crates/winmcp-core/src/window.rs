@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Rect;
+use crate::{Rect, Target};
 
 /// One top-level window, as the window list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -20,6 +20,27 @@ pub struct WindowInfo {
     pub z: u32,
     pub dpi: u32,
     pub minimized: bool,
+}
+
+impl WindowInfo {
+    /// The HWND that `id` names, or None if `id` is not `0x` hex.
+    pub fn hwnd(&self) -> Option<isize> {
+        let hex = self.id.strip_prefix("0x")?;
+        usize::from_str_radix(hex, 16)
+            .ok()
+            .filter(|n| *n != 0)
+            .map(|n| n as isize)
+    }
+
+    /// What a grant on this window binds to.
+    pub fn target(&self) -> Option<Target> {
+        Some(Target {
+            hwnd: self.hwnd()?,
+            pid: self.pid,
+            image_path: self.image_path.clone(),
+            window_class: self.class.clone(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -50,5 +71,9 @@ mod tests {
         assert_eq!(v["rect"]["width"], 800);
         let back: WindowInfo = serde_json::from_value(v).unwrap();
         assert_eq!(back, w);
+
+        let t = w.target().unwrap();
+        assert_eq!(t.hwnd, 0x1a2b);
+        assert_eq!(t.window_class, "Notepad");
     }
 }

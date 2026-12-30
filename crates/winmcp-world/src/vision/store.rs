@@ -4,7 +4,8 @@
 //! Each key gets two files in `%LOCALAPPDATA%\WinMCP\vision\`: `<hash>.json`
 //! with the key and the elements, and `<hash>.png` with the frame. The person
 //! chose to keep everything, text included. Every write goes through
-//! [`super::redact`] first.
+//! [`super::redact`] first, which keeps text that looks sensitive off the
+//! disk.
 
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -124,6 +125,46 @@ mod tests {
         // another layout misses
         let other = Key { dpi: 96, ..key() };
         assert!(load(&dir, &other).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sensitive_text_never_reaches_the_disk() {
+        let dir = temp_dir("redact");
+        let email = Element {
+            id: String::new(),
+            role: "text".into(),
+            name: "advik@example.com".into(),
+            rect: Rect {
+                x: 2,
+                y: 2,
+                width: 20,
+                height: 10,
+            },
+            source: Source::Vision,
+            confidence: Some(0.9),
+        };
+        let label = Element {
+            name: "Inbox".into(),
+            rect: Rect {
+                x: 30,
+                ..email.rect
+            },
+            ..email.clone()
+        };
+        let cached = Cached {
+            frame: RgbImage::from_pixel(64, 32, Rgb([255, 255, 255])),
+            elements: vec![email, label],
+        };
+        save(&dir, &key(), &cached).unwrap();
+
+        let json = fs::read_to_string(dir.join(format!("{}.json", stem(&key())))).unwrap();
+        assert!(!json.contains("example.com"), "{json}");
+        let back = load(&dir, &key()).unwrap();
+        assert_eq!(back.elements.len(), 1);
+        assert_eq!(back.elements[0].name, "Inbox");
+        // the email's place is painted over, so the next diff re-reads it
+        assert_ne!(*back.frame.get_pixel(5, 5), Rgb([255, 255, 255]));
         let _ = fs::remove_dir_all(&dir);
     }
 

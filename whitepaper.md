@@ -140,19 +140,36 @@ To observe a background window, the server uses Windows.Graphics.Capture (Create
 
 The desktop-organizing demo proves the world-model approach, because it needs almost no synthetic input. The whole demo runs through COM and the documented personalization settings. There is no cursor, no faked focus, and no injection.
 
+Two tools carry the demo. `desktop` returns the scene graph: the monitors with their work areas, the wallpaper of each one, the shared wallpaper position and background colour, the icons, and the changes that can be undone. Reading it needs no consent, like `capture`. `arrange` makes the changes: `move_icons`, `set_wallpaper`, and `undo`.
+
+### The desktop grid
+
+People think of icon places as grid cells, and the shell takes pixels. So the scene gives each icon both: a `rect` in screen pixels, and the `cell` (monitor, column, row) that holds its centre. A move takes either one. The formula between them is in the tool descriptions, so Claude can work out a layout itself:
+
+- Cell to pixels: `x = work_area.x + margin.width + column × cell.width`, and `y = work_area.y + margin.height + row × cell.height`. This is the cell's top-left.
+- Pixels to cell: `column = floor((x − work_area.x − margin.width) / cell.width)`, and the same for rows, from the icon's centre.
+
+`cell` is the spacing from IFolderView2::GetSpacing. `margin` is where Explorer's own grid starts inside the work area. The server measures it from the icons, as their most common offset from the cell grid, so a cell move lines up with icons that Explorer placed. Columns and rows count from 0 and stay inside the monitor's work area.
+
+### Undo
+
+Every change keeps the state it replaced: the icon positions and folder flags, or each monitor's wallpaper, the position, the background colour, and the slideshow. `undo` puts back the last change, or every change back to a given one, newest first, so the state stays consistent. There is no redo yet.
+
+The history is on disk, one file per change in `%LOCALAPPDATA%\WinMCP\history\`, because WinMCP starts fresh for each Claude session. A change made in one session can be undone in the next. Icon positions are stored in view coordinates and wallpapers by monitor device path, so a record stays valid when the monitor layout changes. The history keeps the last 50 changes. Later actions, such as the theme change and UIA `set_value`, are meant to add their own undo records to the same history.
+
 ### Desktop icons
 
 Do not send raw LVM\_\* messages to SysListView32. To read the icon positions across processes, that path forces VirtualAllocEx and ReadProcessMemory, because the list view expects a POINT pointer in the address space of the target. Use the shell instead. Call IShellWindows to find the desktop, then IShellBrowser::QueryActiveShellView, then IFolderView or IFolderView2. This exposes GetItemPosition, SelectAndPositionItems, and Items cleanly, and it runs in-process. One condition matters here: if auto-arrange or snap-to-grid is on, the positions do not stick. Clear FWF\_AUTOARRANGE and FWF\_SNAPTOGRID first, with IFolderView2::SetCurrentFolderFlags.
 
 ### Wallpaper
 
-Use the IDesktopWallpaper COM interface, not the old SystemParametersInfo call. Set the wallpaper per monitor, keyed by GetMonitorDevicePathAt. Set the position and the background color too. This handles multiple monitors correctly, which SystemParametersInfo does not.
+Use the IDesktopWallpaper COM interface, not the old SystemParametersInfo call. Set the wallpaper per monitor, keyed by GetMonitorDevicePathAt. Set the position and the background color too. This handles multiple monitors correctly, which SystemParametersInfo does not. The scene joins each device path to its monitor through EnumDisplayDevicesW with EDD\_GET\_DEVICE\_INTERFACE\_NAME, which gives the same path and does not depend on DPI.
 
 ### Theme and accent colour
 
 The server matches the theme to the new wallpaper. It picks the accent colour from the wallpaper's main colour, and it picks light or dark mode from the wallpaper's brightness. Windows has no write API for these, so the server writes the per-user values that Settings itself writes: `AppsUseLightTheme` and `SystemUsesLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, and the accent colour and palette under `HKCU\Software\Microsoft\Windows\DWM` and `...\Explorer\Accent`. Then it broadcasts WM\_SETTINGCHANGE with `ImmersiveColorSet`, so open apps redraw. This needs no UI, no focus, and no injection.
 
-A theme change is a system-setting change, so it opens its own consent prompt. The server records the old values first, so the person can undo the change in one step.
+The theme is its own kind of system setting, so its first change opens its own consent prompt (see "Permission and trust model"). The server records the old values in the undo history first, so the person can undo the change in one step.
 
 ## Background focus and foreground control
 
@@ -274,7 +291,7 @@ This section names the assets, the trust boundaries, and the main threats. WinMC
 | TOCTOU on a recycled HWND: the handle now points at a different window. | The same capability check rejects a handle that no longer maps to the granted PID and class. |
 | A controlled app forges its own approval by drawing over the prompt. | The approval UI renders where a controlled app cannot paint, and it shows the resolved target. |
 | Alert fatigue: the person approves without reading. | Consent is coarse-grained, one gate per target. The shield keeps the state visible, and the audit log records every action. |
-| Privilege escalation: the agent injects into a new or elevated process, or changes a system setting. | The server prompts again on a new process, an elevation, a file change, or a system-setting change. UIPI blocks injection into an elevated process. |
+| Privilege escalation: the agent injects into a new or elevated process, or changes a system setting. | The server prompts again on a new process, an elevation, or a file change, and on the first change of each kind of system setting. Each setting change keeps an undo record on disk. UIPI blocks injection into an elevated process. |
 | Loss of control: a blocked hook or a stuck action stops the person from taking back the machine. | The kill switch runs in the broker on a dedicated thread. The first Esc pauses, and a hold aborts. |
 | The injection machinery is abused, or another tool cannot tell it from malware. | The g\_sessionActive flag is time-boxed and audited, the broker and DLLs are code-signed, and a resident DLL stays benign until an approved action. |
 | Input capture: the agent reads the person's foreground keystrokes. | The agent reads only granted windows, through UIA and window capture. It does not sit on the real input stream, which the shield enforces. |
@@ -289,7 +306,8 @@ WinMCP is not a sandbox. It does not defend against a compromised OS, kernel-lev
 Least privilege for a tool with this much reach needs specific mechanisms, not just a prompt on each high-risk action.
 
 - **Capability handles, not raw HWNDs.** When the person grants "work on Notepad", the server mints a token bound to the set {HWND, PID, image path, window class}. The HWND alone is not enough, because Windows recycles HWNDs. The PID, image and class alone are not enough either, because every window of a browser shares them, so a grant on one Chrome window would cover the bank tab in another. Every action presents a capability, and the server re-validates it at run time (the HWND still maps to the same PID and class). A dialog that a granted window owns, in the same process, is covered by that grant. This removes the confused-deputy problem (granted Notepad, acts on a bank tab), and it removes the TOCTOU risk on a recycled handle.
-- **Consent granularity, to avoid alert fatigue.** Capture needs no consent. The first action on a window opens the prompt, and later actions on that window do not. Injection into a process is a one-time, high-consent gate per target. After the DLL is in, do not prompt again per keystroke. Instead, keep the ongoing state visible (the shield), and log every action for later review. Prompt again only on a privilege escalation, a new process, a file change, or a system-setting change.
+- **Consent granularity, to avoid alert fatigue.** Capture needs no consent. The first action on a window opens the prompt, and later actions on that window do not. Injection into a process is a one-time, high-consent gate per target. After the DLL is in, do not prompt again per keystroke. Instead, keep the ongoing state visible (the shield), and log every action for later review. Prompt again only on a privilege escalation, a new process, a file change, or the first change of a kind of system setting.
+- **Setting grants.** A system setting is not a window, so it has no capability token. The grant is for one kind of setting, such as desktop icons or the wallpaper. By default the first change of each kind asks, and the grant lasts the session, like a window grant: until the server stops, the person revokes it in the control window, or the kill switch fires. The person can choose instead that every change asks; that choice belongs in the future settings window. The prompt names the setting and what this change does, and every change keeps an undo record, so a grant never means a change that cannot be taken back.
 - **Un-spoofable prompts.** The approval UI shows the resolved target: the real window title, the process image path, and a semantic description of the action. It renders where a controlled app cannot paint over it. If it did not, a controlled app could draw over the prompt and force its own approval.
 - **A kill switch that cannot fail.** A global hotkey on Win+Shift+Esc (not plain Esc, see "The Esc handoff") releases every lock, ejects every DLL, and revokes every capability. It runs in the broker, on a dedicated thread, so a blocked hook cannot stop it.
 - **Time-boxing and an audit log.** A grant lasts for the session by default: until the server stops, the person revokes it, or the kill switch fires. The person will pick a shorter time in a settings window, and capabilities then expire on their own. A wallpaper change is one log entry. An injection is a prominent one. The whole session is replayable.
@@ -369,13 +387,15 @@ WinMCP wires all three into a consent-gated productivity agent that shares the p
 
 ## Open questions and next steps
 
-Five questions are open for the implementation phase.
+Five questions are open for the implementation phase, and one tool is planned.
 
 - The capability-token schema and the broker/DLL IPC contract. This is the tricky part, with the bitness and the lifecycle.
 - The exact pause-and-abort state machine, and the session-resume semantics.
 - The apps to target first for the injection tier. The per-window-class probe results drive this choice.
 - The vision map: which app to test it on (Prism Launcher was the first idea, but it is a Qt 6 app, and Qt has its own UIA support, so check its tree first), how to explore an app safely, and whether the redact pass needs more patterns.
 - The plan to code-sign the broker and both DLLs, and to whitelist them for EDR.
+
+Planned: a tool that inspects an .exe or .dll file and returns its icons, its metadata, and similar details. Reuse the code from [github.com/Advik-B/dlli](https://github.com/Advik-B/dlli) rather than write it again.
 
 ---
 

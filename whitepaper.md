@@ -45,7 +45,7 @@ The key result is this: the more context the server holds, the smaller the surfa
 
 ## The vision map for apps with no structure
 
-Some apps expose no COM model, and their UIA tree is thin or wrong. A custom-drawn UI is the usual cause, and Prism Launcher is an example. For these apps, the server builds a map from vision, and then it drives the app from that map.
+Some apps expose no COM model, and their UIA tree is thin or wrong. A custom-drawn UI is the usual cause. For these apps, the server builds a map from vision, and then it drives the app from that map.
 
 The server takes a capture of the window through Windows.Graphics.Capture, so the window can stay in the background. It then runs two models on the image:
 
@@ -65,6 +65,8 @@ The server caches the map, keyed by the set {process image path, window class, w
 ### The map drives an action
 
 The map gives a rectangle for each element. To act on an element, the server aims at the center of the rectangle. It prefers a posted mouse message (WM\_LBUTTONDOWN and WM\_LBUTTONUP, with the point in the lParam) to the target HWND, so the click stays in the background. If the app ignores a posted click, the action escalates to a visible handoff with SendInput. Text entry uses the same path: a posted WM\_CHAR, or a handoff.
+
+Expect the handoff often. The tier table limits posted messages to classic Win32 controls, and a custom-drawn app is exactly the kind that ignores them: many read the real cursor position, the real key state, or raw input instead. The probe below therefore tests a posted click as well as a posted key.
 
 ### The map does not replace the world model
 
@@ -118,7 +120,7 @@ For any action, the MCP layer tries mechanisms in a fixed order. It tries the ch
 | --- | --- | --- | --- |
 | 1 | UIA control patterns (Invoke, Value, Toggle, SelectionItem, ExpandCollapse, Scroll, LegacyIAccessible.DoDefaultAction) | No | Most Win32, WPF, WinForms, UWP, and accessible apps |
 | 2 | COM object model | No | Office and other apps with an object model |
-| 3 | Chrome DevTools Protocol (CDP) | No | Chromium and Electron apps (VS Code, Slack, Discord) started with the opt-in --remote-debugging-port flag |
+| 3 | Chrome DevTools Protocol (CDP) | No | Electron apps (VS Code, Slack, Discord) started with the opt-in --remote-debugging-port flag. Chrome 136 and later ignores the flag on the default profile, so Chrome works only with a separate --user-data-dir |
 | 4 | PostMessage (WM\_LBUTTONDOWN, WM\_CHAR) to the target HWND | No | Classic Win32 controls only |
 | 5 | SendInput in the foreground | Yes | Anything, but it interrupts the person |
 
@@ -167,7 +169,7 @@ Gate the lie behind a per-process flag, g\_sessionActive. IPC flips this flag on
 
 ### The injection mechanism
 
-Prefer a WH\_CBT hook (or WH\_GETMESSAGE) with a DLL. Windows maps the DLL into the hooked process itself, so the server needs no CreateRemoteThread and no LoadLibrary. This is the path that the OS sanctions. The WH\_CBT hook also works as a focus veto: HCBT\_SETFOCUS and HCBT\_ACTIVATE return a non-zero value to cancel a focus or activation change, and the window-lock feature uses this.
+Prefer a per-thread WH\_CBT hook (or WH\_GETMESSAGE) with a DLL: pass the target's GUI thread id to SetWindowsHookEx, never 0. A thread id of 0 makes the hook global, and Windows then loads the DLL into every GUI process on the desktop. Windows maps the DLL into the hooked process itself, so the server needs no CreateRemoteThread and no LoadLibrary. This is the path that the OS sanctions. A 64-bit process cannot install a hook with a 32-bit DLL, so a 32-bit target needs a small 32-bit helper process that calls SetWindowsHookEx for the broker. The WH\_CBT hook also works as a focus veto: HCBT\_SETFOCUS and HCBT\_ACTIVATE return a non-zero value to cancel a focus or activation change, and the window-lock feature uses this.
 
 Do not use AttachThreadInput for background work. It merges the two threads' input queues, so real focus, active, and capture state become shared. This moves focus for real, instead of a fake. Reserve it for a deliberate, visible handoff, and detach immediately after.
 
@@ -178,7 +180,7 @@ Do not use AttachThreadInput for background work. It merges the two threads' inp
 
 ### The probe to classify an app
 
-Fake-focus the target, post a benign key, and read the control's value back through UIA. If the value took, the app is cooperative, and posted messages (tier 4) are enough. If not, the app queries real state, and the server must escalate to injection or hand off. Cache the verdict per window class, so the server probes each class once.
+Fake-focus the target, post a benign key, and read the control's value back through UIA. Then post a click on a benign element and check its effect the same way. If both took, the app is cooperative, and posted messages (tier 4) are enough. If not, the app queries real state, and the server must escalate to injection or hand off. An app can take posted keys and ignore posted clicks, so record the two verdicts apart. Cache the verdicts per window class, so the server probes each class once.
 
 ## Known limits
 
@@ -187,7 +189,7 @@ Six limits shape the design. Plan around them.
 - **Cross-process foreground queries.** The per-process hook covers the target once injected. The exception is a different process that queries the target's foreground state, such as a launcher, an IME, or an overlay. A per-process hook cannot fix another process's view, and the server would have to hook that process too. This is rare in productivity apps, so do not build for it in advance.
 - **Occlusion and throttle apps.** Some apps do not ask "am I in the foreground?". Instead they check visibility or occlusion (DWM occlusion, IDXGIOutput presentation stalls), or they throttle their timers in the background. Chromium is the main case: it throttles background tabs and judges visibility through its own occlusion tracking. For these apps, keep the window unoccluded (visible but shielded), or accept degraded background behavior.
 - **UIPI and elevated targets.** Injection from a medium-integrity host into a higher-integrity (elevated) process is blocked. This needs elevation, or a signed uiAccess binary installed under Program Files.
-- **Bitness.** The server needs matched 32-bit and 64-bit helper DLLs, plus a broker to pick the right one.
+- **Bitness.** The server needs matched 32-bit and 64-bit helper DLLs, a 32-bit helper process to install the hook into a 32-bit target, and a broker to pick the right one.
 - **Focus-dependent editors and custom controls.** Many accept text only through real focus. Fall back to ValuePattern, WM\_SETTEXT, COM, or a handoff.
 - **Games and anti-cheat or EDR.** These are out of scope. EDR will flag the injection and the posted input.
 
@@ -200,7 +202,10 @@ A semi-transparent overlay over the controlled window is the primary consent ind
 - WS\_EX\_LAYERED for the alpha tint.
 - WS\_EX\_NOACTIVATE, so a click on the shield never moves real focus.
 - WS\_EX\_TOOLWINDOW, to keep the shield out of Alt+Tab.
-- WS\_EX\_TOPMOST, relative to the target only.
+
+The shield does not use WS\_EX\_TOPMOST. A topmost window sits above every normal window on the desktop, so a topmost shield would also cover the person's own work. The shield is a normal window that the tracking keeps directly above the target (see below).
+
+The shield is also not owned by the target. A window that is owned by a window of another thread shares that thread's input queue, which is the same merge that AttachThreadInput makes, and that this design avoids.
 
 The shield deliberately does not use WS\_EX\_TRANSPARENT. It must catch mouse clicks, because a click on it is the person's attempt to interrupt.
 
@@ -213,17 +218,17 @@ Use a low, uniform tint alpha (15 to 25 percent), plus a fully opaque banner str
 The tracking is event-driven, not polled.
 
 - Set a WinEvent hook for EVENT\_OBJECT\_LOCATIONCHANGE, EVENT\_OBJECT\_REORDER, EVENT\_SYSTEM\_FOREGROUND, EVENT\_OBJECT\_HIDE, EVENT\_OBJECT\_SHOW, EVENT\_SYSTEM\_MINIMIZESTART, and EVENT\_SYSTEM\_MINIMIZEEND.
-- On each event, move the shield to the target rectangle, and re-assert it just above the target with SetWindowPos(hwndInsertAfter = target, SWP\_NOACTIVATE).
+- On each event, move the shield to the target rectangle, and re-assert it just above the target with SetWindowPos(hwndInsertAfter = the window above the target, SWP\_NOACTIVATE). SetWindowPos puts a window below hwndInsertAfter, so hwndInsertAfter = target would put the shield under the target. Find the window above with GetWindow(target, GW\_HWNDPREV), and skip the shield itself. If nothing is above the target, use HWND\_TOP.
 - Use DwmGetWindowAttribute(DWMWA\_EXTENDED\_FRAME\_BOUNDS), not GetWindowRect, or the tint is offset by the invisible resize border.
 - Make the shield per-monitor DPI aware, version 2, or it drifts on scaled or mixed-DPI displays.
 
 ### Edge cases
 
-Hide the shield on minimize, and restore it on MINIMIZEEND. When a third window occludes the target, attach the shield to the target so the shield is covered too. Also show a small, persistent status pill near the tray that lists the controlled apps. Use one shield per controlled top-level window, so child dialogs are also covered.
+Hide the shield on minimize, and restore it on MINIMIZEEND. When a third window occludes the target, the shield must be covered too. The z-order rule above gives this: on EVENT\_OBJECT\_REORDER the shield moves back to just above the target, which is below the third window. Also show a small, persistent status pill near the tray that lists the controlled apps. Use one shield per controlled top-level window, so child dialogs are also covered.
 
 ### The Esc handoff
 
-Esc must work when the shield does not have focus, because it never does. Use a global RegisterHotKey, or a WH\_KEYBOARD\_LL hook if Esc should fire only while a controlled window is in front. Run this in the broker process, on a dedicated thread, so a blocked UIA call or a blocked hook cannot stop the escape. That thread has only these jobs: catch Esc, flip every g\_sessionActive to false, close the shields, and revoke the capabilities.
+Esc must work when the shield does not have focus, because it never does. Do not register Esc with RegisterHotKey. A hotkey takes the key from every app, so the person could not leave fullscreen in the video they watch. Use a WH\_KEYBOARD\_LL hook that takes Esc only while a controlled window is in front, and passes it on otherwise. Add an always-on kill switch on a key combination with a modifier, registered with RegisterHotKey, for when no controlled window is in front. Run both in the broker process, on a dedicated thread, so a blocked UIA call or a blocked hook cannot stop the escape. That thread has only these jobs: catch Esc and the kill-switch combination, flip every g\_sessionActive to false, close the shields, and revoke the capabilities.
 
 The first Esc pauses. It freezes Claude, removes the shields, hands the app back, and keeps the session for resume. A hold or a double-tap aborts. It also ejects the DLLs and releases the locks. A click on the shield behaves as a first Esc.
 
@@ -276,7 +281,7 @@ Least privilege for a tool with this much reach needs specific mechanisms, not j
 - **Capability handles, not raw HWNDs.** When the person grants "work on Notepad", the server mints a token bound to the set {PID, image path, window class}, not to the HWND, because Windows recycles HWNDs. Every action presents a capability, and the server re-validates it at run time (the HWND still maps to the same PID and class). This removes the confused-deputy problem (granted Notepad, acts on a bank tab), and it removes the TOCTOU risk on a recycled handle.
 - **Consent granularity, to avoid alert fatigue.** Injection into a process is a one-time, high-consent gate per target. After the DLL is in, do not prompt again per keystroke. Instead, keep the ongoing state visible (the shield), and log every action for later review. Prompt again only on a privilege escalation, a new process, a file change, or a system-setting change.
 - **Un-spoofable prompts.** The approval UI shows the resolved target: the real window title, the process image path, and a semantic description of the action. It renders where a controlled app cannot paint over it. If it did not, a controlled app could draw over the prompt and force its own approval.
-- **A kill switch that cannot fail.** A global RegisterHotKey releases every lock, ejects every DLL, and revokes every capability. It runs in the broker, on a dedicated thread, so a blocked hook cannot stop it.
+- **A kill switch that cannot fail.** A global hotkey on a key combination with a modifier (not plain Esc, see "The Esc handoff") releases every lock, ejects every DLL, and revokes every capability. It runs in the broker, on a dedicated thread, so a blocked hook cannot stop it.
 - **Time-boxing and an audit log.** Capabilities expire on their own. A wallpaper change is one log entry. An injection is a prominent one. The whole session is replayable.
 
 One blunt fact shapes this design. An injected DLL that fakes focus and posts keystrokes is, mechanically, the same capability that a keylogger or an input injector uses. Nothing in the code tells them apart. The legitimacy lives entirely in the consent model, the visible indicators, the audit trail, and the fact that this is the person's own machine. So make these four things central to the design, not additions on top. Also code-sign the broker and the DLLs, so EDR treats them as known. Expect to whitelist them anyway.
@@ -285,7 +290,7 @@ One blunt fact shapes this design. An injected DLL that fakes focus and posts ke
 
 WinMCP has six components, all written in Rust.
 
-- **Broker process.** It owns the permission system, the capability tokens, the global kill-switch hotkey (on a dedicated thread), the audit log, the IPC to the injected DLLs, and the choice of the 32-bit or 64-bit helper DLL by target bitness.
+- **Broker process.** It owns the permission system, the capability tokens, the global kill-switch hotkey (on a dedicated thread), the audit log, the IPC to the injected DLLs, and the choice of the 32-bit or 64-bit helper DLL by target bitness, with the 32-bit helper process that installs the hook into a 32-bit target.
 - **Injected DLL (x86 and x64 builds).** It holds the MinHook foreground hooks, the WH\_CBT focus veto, and the background SetFocus with posted input. The g\_sessionActive flag, flipped over IPC, gates all of it.
 - **World-model service.** It holds the window inventory, the UIA tree cache diffed on WinEvents, the COM object-model adapters, the desktop scene graph, and the vision map from PaddleOCR and a box-detection model.
 - **Overlay and shield service.** It holds the layered tracking windows, the shield position from the DWM frame bounds, the re-position on each WinEvent, the capture exclusion, and the optional drawn cursor.
@@ -316,7 +321,7 @@ The stack is a Rust core with a Slint UI. Every component, from the broker to bo
 
 **UI layer: Slint.** Slint draws the Control UI only. Its markup compiles to Rust, so the UI shares types with the core and ships in the same binary with no runtime. Where Slint does not expose a window style a prompt needs, take the HWND from Slint's winit backend and set the style through the windows crate. Exclude the broker's own windows from every action tier, so Claude cannot approve its own prompt through UIA.
 
-The shield stays raw Win32 and DirectComposition. It is a set of click-through, layered, per-target windows that move on every WinEvent, which is not a job for a UI toolkit.
+The shield stays raw Win32 and DirectComposition. It is a set of layered, per-target windows. They catch clicks and move on every WinEvent, which is not a job for a UI toolkit.
 
 **Why not C#.** C# has the best COM story on Windows: `dynamic` makes late-bound IDispatch calls into the Shell and Office object models trivial. That one gain does not pay for the rest:
 
@@ -359,7 +364,7 @@ Five questions are open for the implementation phase.
 - The capability-token schema and the broker/DLL IPC contract. This is the tricky part, with the bitness and the lifecycle.
 - The exact pause-and-abort state machine, and the session-resume semantics.
 - The apps to target first for the injection tier. The per-window-class probe results drive this choice.
-- The vision map: which box-detection model to use, how to key and invalidate the map cache, and how to explore an app safely.
+- The vision map: which app to test it on (Prism Launcher was the first idea, but it is a Qt 6 app, and Qt has its own UIA support, so check its tree first), which box-detection model to use, how to key and invalidate the map cache, and how to explore an app safely.
 - The plan to code-sign the broker and both DLLs, and to whitelist them for EDR.
 
 ---

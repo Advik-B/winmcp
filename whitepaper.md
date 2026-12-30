@@ -64,7 +64,7 @@ The server caches the map, keyed by the set {process image path, window class, w
 
 WinMCP starts fresh for each Claude session, so a cache in memory would last only one conversation. The cache is therefore on disk too, in `%LOCALAPPDATA%\WinMCP\vision\`. By the person's choice it keeps everything: the map with the text it read, and the last frame. On the next session with the same app, the server loads both, diffs the new capture against the stored frame, and drives the app at once, with no model run when nothing changed.
 
-Every write to the disk cache goes through a redact pass. It drops each element whose text looks sensitive (an email address, a run of six or more digits, or a long token of letters and digits such as a key) and paints over its place in the stored frame. On the next session, the frame diff sees that the painted patch does not match the screen, and it re-reads that region live. So sensitive text is read fresh each time and never stored. The memory cache is not redacted, because it ends with the process.
+Every write to the disk cache goes through a redact pass. It drops each element whose text looks sensitive and paints over its place in the stored frame. The detection comes from the `leakguard` crate: emails, cards and IBANs with their checksums, phone numbers, IP addresses, JWTs, private keys, service tokens, and high-entropy secrets. One rule of WinMCP's own adds runs of six or more digits, such as one-time codes. On the next session, the frame diff sees that the painted patch does not match the screen, and it re-reads that region live. So sensitive text is read fresh each time and never stored. The memory cache is not redacted, because it ends with the process.
 
 ### The map drives an action
 
@@ -276,7 +276,7 @@ This section names the assets, the trust boundaries, and the main threats. WinMC
 | Loss of control: a blocked hook or a stuck action stops the person from taking back the machine. | The kill switch runs in the broker on a dedicated thread. The first Esc pauses, and a hold aborts. |
 | The injection machinery is abused, or another tool cannot tell it from malware. | The g\_sessionActive flag is time-boxed and audited, the broker and DLLs are code-signed, and a resident DLL stays benign until an approved action. |
 | Input capture: the agent reads the person's foreground keystrokes. | The agent reads only granted windows, through UIA and window capture. It does not sit on the real input stream, which the shield enforces. |
-| A capture reads sensitive content on screen. | Capture needs no grant, by the person's choice: seeing is free, acting is not. The server audits every capture. The vision cache keeps maps and frames on disk, by the person's choice. A redact pass keeps text that looks sensitive (emails, long digit runs, tokens) out of both. It is a pattern match, so it can miss sensitive text that looks plain. |
+| A capture reads sensitive content on screen. | Capture needs no grant, by the person's choice: seeing is free, acting is not. The server audits every capture. The vision cache keeps maps and frames on disk, by the person's choice. A redact pass keeps text that looks sensitive (emails, cards, phone numbers, tokens, long digit runs) out of both. It is a pattern match, so it can miss sensitive text that looks plain. |
 
 ### Out of scope
 

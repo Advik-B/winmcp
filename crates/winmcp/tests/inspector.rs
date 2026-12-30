@@ -46,6 +46,34 @@ fn tools_list_is_portable() {
             "{mode} missing: {schema}"
         );
     }
+    assert!(
+        tools.iter().any(|t| t["name"] == "act"),
+        "no act tool: {}",
+        run.context()
+    );
+}
+
+#[test]
+fn act_on_a_missing_window_is_refused() {
+    // resolve fails before the gate, so no prompt opens
+    let run = inspector(&[
+        "--method",
+        "tools/call",
+        "--tool-name",
+        "act",
+        "--tool-arg",
+        "window=0x1",
+        "--tool-arg",
+        "element=e1",
+        "--tool-arg",
+        "action=invoke",
+    ]);
+    assert_eq!(run.code, SERVER_SAID_NO, "{}", run.context());
+    assert_eq!(run.error_code().as_deref(), Some("tool_is_error"));
+    let text = run.out["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("no capturable window"), "{}", run.context());
 }
 
 #[test]

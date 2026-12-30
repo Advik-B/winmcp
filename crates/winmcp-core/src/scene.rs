@@ -85,6 +85,9 @@ pub struct IconLayout {
     pub snap_to_grid: bool,
     /// The size of one grid cell, in pixels.
     pub cell: Size,
+    /// Where Explorer's grid starts inside each work area: column 0, row 0
+    /// is at `work_area.x + margin.width`, `work_area.y + margin.height`.
+    pub margin: Size,
     pub icons: Vec<Icon>,
 }
 
@@ -179,6 +182,10 @@ mod tests {
                 cell: Size {
                     width: 75,
                     height: 100,
+                },
+                margin: Size {
+                    width: 15,
+                    height: 2,
                 },
                 icons: vec![
                     Icon {

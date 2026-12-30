@@ -18,6 +18,11 @@ Format with `cargo fmt` before you commit.
 
 When you add the `ort` crate, set `default-features = false` and point it at `.tools/onnxruntime`. Its default `download-binaries` feature fetches its own ONNX Runtime and ignores the one in the lock.
 
+## Dependencies
+
+- Do not hand-roll what a maintained crate already does. Use the crate.
+- Use the latest version of a crate. Its API may differ from what you remember, so read its current docs on docs.rs before you write code against it.
+
 ## Commits
 
 - Commit as the git user (`git config user.name` and `user.email`). Do not credit the model or the inference provider anywhere: no `Co-Authored-By` trailers, no "generated with" lines, and nothing like that in PRs, code or docs.

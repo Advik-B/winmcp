@@ -1,15 +1,10 @@
 use std::sync::Arc;
 
-use winmcp_core::Outcome;
-
 use crate::Broker;
 
-/// Takes every grant back at once.
-///
-/// For now this only revokes capabilities. The whitepaper ("The Esc handoff")
-/// puts the trigger on a dedicated thread with a global hotkey, so that a
-/// blocked UIA call or hook cannot stop it. That thread comes with the shield,
-/// together with flipping every g_sessionActive and closing the shields.
+/// Takes every grant back at once and closes every shield. The handoff
+/// thread fires it on Win+Shift+Esc.
+// TODO: flip every g_sessionActive too, once the hook DLL takes IPC
 #[derive(Clone)]
 pub struct KillSwitch {
     broker: Arc<Broker>,
@@ -21,10 +16,7 @@ impl KillSwitch {
     }
 
     pub fn trigger(&self) -> usize {
-        let n = self.broker.capabilities.revoke_all();
-        self.broker
-            .record(None, format!("kill switch, revoked {n}"), Outcome::Done);
-        n
+        self.broker.abort()
     }
 }
 

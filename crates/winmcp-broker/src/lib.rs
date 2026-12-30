@@ -7,6 +7,7 @@ mod audit;
 mod capabilities;
 mod kill;
 mod ports;
+mod session;
 
 pub use audit::{AuditSink, MemoryAudit};
 pub use capabilities::{CapabilityStore, Denied, GrantDuration};
@@ -25,6 +26,7 @@ pub struct Broker {
     // cannot be passed to new.
     approver: OnceLock<Arc<dyn Approver>>,
     shields: OnceLock<Arc<dyn Shields>>,
+    session: session::Session,
 }
 
 impl Broker {
@@ -34,6 +36,7 @@ impl Broker {
             audit,
             approver: OnceLock::new(),
             shields: OnceLock::new(),
+            session: Default::default(),
         }
     }
 

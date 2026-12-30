@@ -2,11 +2,12 @@
 //! bounds of its target and just above it in z-order.
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZEEND, GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongW, HWND_TOP,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_TOPMOST,
+    WINEVENT_OUTOFCONTEXT, WS_EX_TOPMOST,
 };
 
 /// Where the shield goes in z-order.
@@ -49,10 +50,9 @@ pub(crate) fn insert_after(target: HWND, shield: HWND) -> HWND {
 
 /// Hooks the events the shields follow: foreground, minimize start and end
 /// in the system range, and destroy through location change in the object
-/// range (show, hide, reorder and location change are in there). Skips our
-/// own process, so moving a shield never calls us back.
+/// range (show, hide, reorder and location change are in there).
 pub(crate) fn hook() -> [HWINEVENTHOOK; 2] {
-    let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    let flags = WINEVENT_OUTOFCONTEXT;
     unsafe {
         [
             SetWinEventHook(
@@ -83,9 +83,13 @@ unsafe extern "system" fn on_event(
     hwnd: HWND,
     object: i32,
     child: i32,
-    _thread: u32,
+    thread: u32,
     _time: u32,
 ) {
+    // events we raised by moving a shield would only move it again
+    if thread == unsafe { GetCurrentThreadId() } {
+        return;
+    }
     crate::event(event, hwnd.0 as isize, object, child);
 }
 

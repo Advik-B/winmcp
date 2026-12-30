@@ -7493,6 +7493,7 @@ dependencies = [
  "fnv",
  "image",
  "imageproc",
+ "jiff",
  "leakguard",
  "oar-ocr",
  "ort",

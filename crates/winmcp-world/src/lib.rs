@@ -7,6 +7,7 @@
 
 pub mod com;
 pub mod frame;
+pub mod history;
 pub mod inventory;
 pub mod map;
 pub mod scene;

@@ -16,6 +16,7 @@ use winmcp_core::{GridCell, IconLayout, Monitor, Scene, Size, WallpaperPosition}
 
 use crate::com::desktop::{self, IconsBefore, Landed, Layout};
 use crate::com::{self, ComError};
+use crate::history::History;
 use monitors::Grid;
 use wallpaper::{WallpaperBefore, WallpaperPlan};
 
@@ -84,7 +85,7 @@ pub fn read() -> Result<SceneRead, SceneError> {
             monitors,
             wallpaper,
             icons,
-            changes: Vec::new(),
+            changes: History::default().list(),
         },
         notes,
     })

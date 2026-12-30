@@ -80,7 +80,7 @@ pub fn letterbox(img: &RgbImage, max_scale: f32) -> (Vec<f32>, f32, (u32, u32)) 
 pub fn decode(rows: &[f32], scale: f32, width: u32, height: u32) -> Vec<Region> {
     let mut boxes = Vec::new();
     let mut scores = Vec::new();
-    for row in rows.chunks_exact(5) {
+    for row in rows.as_chunks::<5>().0 {
         if row[4] >= MIN_SCORE {
             boxes.extend_from_slice(&row[..4]);
             scores.push(row[4] as f64);

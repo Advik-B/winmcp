@@ -123,7 +123,7 @@ fn active_view(hwnd: HWND, kind: Kind) -> Result<IShellView, ComError> {
                 .find(|disp| {
                     disp.cast::<IWebBrowserApp>()
                         .and_then(|app| unsafe { app.HWND() })
-                        .is_ok_and(|h| h.0 as isize == hwnd.0 as isize)
+                        .is_ok_and(|h| h.0 == hwnd.0 as isize)
                 })
                 .ok_or(ComError::NotFound)?
         }

@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn thin_counts_named_elements_past_the_window() {
         let window = el("Main window", 0, 0);
-        assert!(is_thin(&[window.clone()]));
+        assert!(is_thin(std::slice::from_ref(&window)));
         assert!(is_thin(&[
             window.clone(),
             el("a", 1, 1),

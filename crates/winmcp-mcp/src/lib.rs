@@ -4,7 +4,9 @@
 //! action tier and checks the grant sits behind these handlers. See "Action
 //! resolution tiers" in the whitepaper.
 
+mod act;
 mod capture;
+mod tool;
 
 use std::sync::Arc;
 
@@ -14,12 +16,14 @@ use rmcp::transport::stdio;
 use rmcp::{ErrorData, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use winmcp_broker::Broker;
 
+pub use act::{ActArgs, ActKind};
 pub use capture::CaptureArgs;
 
 const INSTRUCTIONS: &str = "WinMCP works on the person's own Windows desktop, in the \
 background. Call `capture` without a window to list the windows, then call it with a \
-window id and mode `elements` to see what you can act on. Every high-risk action needs \
-the person's consent.";
+window id and mode `elements` to see what you can act on. Capturing is free. The first \
+`act` on a window asks the person, and later ones on that window do not. If a call says \
+the person paused WinMCP, they pressed Esc or clicked the shield: stop and wait for them.";
 
 #[derive(Clone)]
 pub struct WinMcp {
@@ -43,6 +47,19 @@ impl WinMcp {
         Parameters(args): Parameters<CaptureArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         capture::capture(&self.broker, args).await
+    }
+
+    #[tool(
+        description = "Act on one element of a window: invoke, set_value, toggle, \
+        select, expand, collapse or scroll_into_view. Take the element id from the last \
+        `capture` of that window in mode `elements` or `annotated`. The first action on a \
+        window asks the person to allow it. Nothing moves the cursor or takes focus."
+    )]
+    async fn act(
+        &self,
+        Parameters(args): Parameters<ActArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        act::act(&self.broker, args).await
     }
 }
 

@@ -5,3 +5,31 @@ version = 4
 [[package]]
 name = "winmcp"
 version = "0.1.0"
+
+[[package]]
+name = "winmcp-broker"
+version = "0.1.0"
+
+[[package]]
+name = "winmcp-core"
+version = "0.1.0"
+
+[[package]]
+name = "winmcp-hook"
+version = "0.1.0"
+
+[[package]]
+name = "winmcp-mcp"
+version = "0.1.0"
+
+[[package]]
+name = "winmcp-shield"
+version = "0.1.0"
+
+[[package]]
+name = "winmcp-ui"
+version = "0.1.0"
+
+[[package]]
+name = "winmcp-world"
+version = "0.1.0"

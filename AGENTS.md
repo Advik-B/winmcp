@@ -4,7 +4,7 @@ WinMCP is a consent-gated computer-use MCP server for Windows, written in Rust. 
 
 ## Setup
 
-You need rustup, uv, and Visual Studio Build Tools with the Windows SDK. Everything else is pinned in `tools.lock.json`:
+You need rustup, uv, Node 24, and Visual Studio Build Tools with the Windows SDK. Everything else is pinned in `tools.lock.json`:
 
 ```
 uv run tools/fetch.py
@@ -16,7 +16,13 @@ Build: `cargo build`. The hook DLL also needs 32-bit, so check `cargo build --ta
 Test: `.tools/bin/cargo-nextest nextest run`. Licence and advisory check: `.tools/bin/cargo-deny check`.
 Format with `cargo fmt` before you commit.
 
-When you add the `ort` crate, set `default-features = false` and point it at `.tools/onnxruntime`. Its default `download-binaries` feature fetches its own ONNX Runtime and ignores the one in the lock.
+Smoke-test the MCP server with the pinned MCP Inspector. Its `--strict` flag also reports tool schemas that some clients reject:
+
+```
+npx --yes @modelcontextprotocol/inspector@2.21.0 --cli target/debug/winmcp.exe --method tools/list --strict
+```
+
+When you add the `ort` crate, use `cargo add ort --no-default-features` and point it at `.tools/onnxruntime`. Its default `download-binaries` feature fetches its own ONNX Runtime and ignores the one in the lock.
 
 ## Dependencies
 

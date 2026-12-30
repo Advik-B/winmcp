@@ -8,34 +8,45 @@
 //! fresh each time and never stored.
 //!
 //! The memory cache is not redacted: it lives and dies with the process.
+//!
+//! The detection is leakguard's: emails, cards (Luhn), IBANs (mod-97),
+//! phone numbers, IP and MAC addresses, JWTs, private keys, cloud and service
+//! tokens, and high-entropy secrets. One rule of our own adds what it leaves
+//! out: plain runs of digits, such as one-time codes and account numbers.
 
 use std::sync::LazyLock;
 
 use image::{Rgb, RgbImage};
+use leakguard::detectors::{HighEntropy, PhoneNumber};
+use leakguard::{FnDetector, Kind, Match, Redactor};
 use regex::Regex;
 use winmcp_core::Element;
 
-/// An email address.
-static EMAIL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[^\s@]+@[^\s@]+\.[^\s@]{2,}").unwrap());
-
 /// Six or more digits, with single spaces, dashes, dots or slashes between
-/// them: card, phone and account numbers, and one-time codes. Dates match
-/// too, which costs only a re-read.
+/// them. Dates match too, which costs only a re-read.
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ \-./]?\d){5,}").unwrap());
 
-/// A word of 20 or more characters without spaces: a key, a token, a hash.
-static LONG_WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[A-Za-z0-9_\-+/=]{20,}").unwrap());
+/// Every built-in detector, plus the two that leakguard leaves opt-in, plus
+/// the digit runs.
+static REDACTOR: LazyLock<Redactor> = LazyLock::new(|| {
+    Redactor::new()
+        .with_detector(PhoneNumber)
+        .with_detector(HighEntropy::default())
+        .with_detector(FnDetector::new(
+            Kind::Custom("DIGIT_RUN"),
+            |input: &str, out: &mut Vec<Match>| {
+                out.extend(DIGITS.find_iter(input).map(|m| Match {
+                    kind: Kind::Custom("DIGIT_RUN"),
+                    start: m.start(),
+                    end: m.end(),
+                }));
+            },
+        ))
+});
 
 /// Whether `text` looks like something that must not reach the disk.
 pub fn is_sensitive(text: &str) -> bool {
-    EMAIL.is_match(text)
-        || DIGITS.is_match(text)
-        || LONG_WORD.find_iter(text).any(|m| {
-            let word = m.as_str();
-            word.chars().any(|c| c.is_ascii_digit()) && word.chars().any(|c| c.is_alphabetic())
-        })
+    REDACTOR.is_dirty(text)
 }
 
 /// Drops the sensitive elements and paints over their rects in `frame`.
@@ -85,6 +96,9 @@ mod tests {
             "2026",
             "Page 3 of 12",
             "Send to a friend",
+            "Internationalization",
+            r"C:\Users\Public\Documents",
+            "Recently opened files",
             "",
         ] {
             assert!(!is_sensitive(label), "{label:?}");
@@ -102,6 +116,9 @@ mod tests {
             "Account 12345678",
             "sk_live_51HxAbCdEfGh1234567890",
             "token ghp_aB3dE5fG7hJ9kL1mN3pQ5rS7",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVl",
+            "Zx9Qw3Er7Ty1Ui5Op2AsDf",
+            "GB82 WEST 1234 5698 7654 32",
         ] {
             assert!(is_sensitive(text), "{text:?}");
         }

@@ -1,4 +1,20 @@
 {
   "version": 1,
-  "tools": {}
+  "tools": {
+    "cargo-nextest": {
+      "version": "0.9.155",
+      "url": "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.155/cargo-nextest-0.9.155-x86_64-pc-windows-msvc.zip",
+      "sha256": "ac1108241aad54000b9fd7b9617cbfc04e4c124b38dd67f56c911c4c4d672cdd",
+      "archive": "zip",
+      "bin": ["cargo-nextest.exe"]
+    },
+    "cargo-deny": {
+      "version": "0.22.3",
+      "url": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c",
+      "archive": "tar.gz",
+      "strip": 1,
+      "bin": ["cargo-deny.exe"]
+    }
+  }
 }

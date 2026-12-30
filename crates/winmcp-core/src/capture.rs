@@ -1,6 +1,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::WindowInfo;
+
 /// What a `capture` call returns. See "Capture modes" in the whitepaper.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +46,29 @@ pub struct Element {
     /// Set for vision elements only, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f32>,
+}
+
+/// What `capture` returns in `elements` mode, and next to the frame in
+/// `annotated` mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ElementMap {
+    pub window: WindowInfo,
+    pub elements: Vec<Element>,
+    /// True when the map hit the element limit and lost the rest.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// What comes with a frame image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FrameInfo {
+    pub window: WindowInfo,
+    /// Image size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Image pixels per screen pixel. A point at screen (x, y) is at
+    /// ((x - window.rect.x) * scale, (y - window.rect.y) * scale) in the image.
+    pub scale: f32,
 }
 
 #[cfg(test)]
@@ -101,5 +126,19 @@ mod tests {
             confidence: None,
         };
         assert!(json!(el).get("confidence").is_none());
+    }
+
+    #[test]
+    fn element_map_reads_without_truncated() {
+        let v = json!({
+            "window": {
+                "id": "0x10", "pid": 1, "image_path": "x.exe", "class": "X",
+                "title": "", "rect": { "x": 0, "y": 0, "width": 1, "height": 1 },
+                "z": 0, "dpi": 96, "minimized": false
+            },
+            "elements": []
+        });
+        let map: ElementMap = serde_json::from_value(v).unwrap();
+        assert!(!map.truncated);
     }
 }

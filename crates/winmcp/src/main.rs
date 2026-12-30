@@ -2,6 +2,9 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use winmcp_broker::{Broker, MemoryAudit};
 
 /// Consent-gated computer use for Windows, over MCP.
@@ -21,6 +24,11 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
+    // window rects, UIA rects and captured frames must all be in physical
+    // pixels, or they disagree on scaled displays. Fails if a manifest or
+    // the UI toolkit set it already, which is fine.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+
     // stdout is the MCP channel, so logs must go to stderr
     tracing_subscriber::fmt()
         .with_env_filter(

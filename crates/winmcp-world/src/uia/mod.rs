@@ -29,6 +29,11 @@ pub enum UiaError {
     #[error("element {0} is gone from the app. Capture again with mode `elements`")]
     Gone(String),
     #[error(
+        "{0} is a {1} element, and acting on vision and COM elements is not built yet. \
+         Act on an `e` element from a UIA map"
+    )]
+    NotUia(String, &'static str),
+    #[error(
         "element {element} does not support {action}. The higher action tiers are not built yet"
     )]
     Unsupported {

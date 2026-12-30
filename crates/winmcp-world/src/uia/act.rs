@@ -43,6 +43,11 @@ impl Action {
 /// Runs `action` on element `element` of the last element map of `window`,
 /// and says what happened.
 pub fn act(window: &str, element: &str, action: &Action) -> Result<String, UiaError> {
+    match element.chars().next() {
+        Some('v') => return Err(UiaError::NotUia(element.into(), "vision")),
+        Some('c') => return Err(UiaError::NotUia(element.into(), "COM")),
+        _ => {}
+    }
     // the cached element is an MTA object, so this thread must be in the MTA
     // too. S_FALSE (already in) is fine.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -163,6 +168,14 @@ mod tests {
         let err = act("0xnope", "e1", &Action::Invoke).unwrap_err();
         assert!(matches!(err, UiaError::NoMap(_)), "{err}");
         assert!(err.to_string().contains("mode `elements`"));
+    }
+
+    #[test]
+    fn vision_and_com_ids_are_refused() {
+        for id in ["v3", "c1"] {
+            let err = act("0x1", id, &Action::Invoke).unwrap_err();
+            assert!(matches!(err, UiaError::NotUia(..)), "{err}");
+        }
     }
 
     #[test]

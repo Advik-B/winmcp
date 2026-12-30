@@ -6212,6 +6212,11 @@ dependencies = [
 [[package]]
 name = "winmcp-world"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.27",
+ "windows 0.101.0",
+ "winmcp-core",
+]
 
 [[package]]
 name = "winnow"

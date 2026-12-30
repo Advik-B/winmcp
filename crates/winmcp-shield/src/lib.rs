@@ -1,14 +1,7 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! The overlay and input shield over each controlled window.
+//!
+//! See "The overlay and input shield" in the whitepaper. Raw Win32 and
+//! DirectComposition, not Slint, because the shields move on every WinEvent.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod overlay;
+pub mod tracking;

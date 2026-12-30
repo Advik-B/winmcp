@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use winmcp_core::{CapabilityId, Outcome};
+use winmcp_core::{CapabilityId, Outcome, SettingKind};
 
 use crate::Broker;
 
@@ -87,10 +87,23 @@ impl Broker {
         true
     }
 
+    /// Drops the grant for one kind of setting.
+    pub fn revoke_setting(&self, kind: SettingKind) -> bool {
+        if !self.settings.revoke(kind) {
+            return false;
+        }
+        self.record(
+            None,
+            format!("revoke setting {}", kind.label()),
+            Outcome::Done,
+        );
+        true
+    }
+
     /// Drops every grant and every shield, and ends any pause. Returns how
-    /// many grants it revoked.
+    /// many grants it revoked, setting grants included.
     pub fn abort(&self) -> usize {
-        let n = self.capabilities.revoke_all();
+        let n = self.capabilities.revoke_all() + self.settings.revoke_all();
         self.session.covered.lock().unwrap().clear();
         self.shields().clear();
         self.session.paused.store(false, Ordering::SeqCst);
@@ -190,6 +203,17 @@ mod tests {
         assert!(broker.capabilities.is_empty());
         assert!(broker.covered().is_empty());
         assert_eq!(shields.take(), ["clear"]);
+    }
+
+    #[test]
+    fn setting_grants_end_with_abort_or_revoke() {
+        let (broker, _, _) = setup();
+        broker.settings.grant(SettingKind::Wallpaper);
+        broker.settings.grant(SettingKind::DesktopIcons);
+        assert!(broker.revoke_setting(SettingKind::Wallpaper));
+        assert!(!broker.revoke_setting(SettingKind::Wallpaper));
+        assert_eq!(broker.abort(), 2);
+        assert!(broker.settings.list().is_empty());
     }
 
     #[test]

@@ -3,14 +3,25 @@
 //! code, and so tests can stand in for them.
 
 use tokio::sync::oneshot;
-use winmcp_core::{CapabilityId, WindowInfo};
+use winmcp_core::{CapabilityId, SettingKind, WindowInfo};
+
+/// What a prompt asks about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    /// The window as the server resolved it just now, not as Claude named it.
+    Window(WindowInfo),
+    /// A system setting, such as the wallpaper.
+    Setting(SettingKind),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRequest {
-    /// The window as the server resolved it just now, not as Claude named it.
-    pub window: WindowInfo,
+    pub subject: Subject,
     /// What Claude wants to do, in words for the person.
     pub action: String,
+    /// True when Allow also covers later actions on the same subject, false
+    /// when it covers this one only.
+    pub lasting: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-use winmcp_core::{Capability, Outcome, Target, WindowInfo};
+use winmcp_core::{Capability, Outcome, SettingKind, Target, WindowInfo};
 
-use crate::{ApprovalRequest, Broker, Decision, GrantDuration};
+use crate::{ApprovalRequest, Broker, Decision, GrantDuration, SettingConsent, Subject};
 
 /// An unanswered prompt counts as Deny after this.
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -65,8 +65,9 @@ impl Broker {
         }
 
         let asked = self.approver().ask(ApprovalRequest {
-            window: window.clone(),
+            subject: Subject::Window(window.clone()),
             action: action.into(),
+            lasting: true,
         });
         let refusal = match tokio::time::timeout(timeout, asked).await {
             Ok(Ok(Decision::Allow)) => {
@@ -92,6 +93,60 @@ impl Broker {
             format!("grant {} ({})", window.id, window.title),
             Outcome::Refused(refusal.to_string()),
         );
+        Err(refusal)
+    }
+
+    /// Leave to change a system setting, asking the person unless they
+    /// granted this kind already this session. `what` says what this change
+    /// does, in words for the person.
+    pub async fn authorize_setting(&self, kind: SettingKind, what: &str) -> Result<(), Refusal> {
+        self.authorize_setting_within(kind, what, PROMPT_TIMEOUT)
+            .await
+    }
+
+    pub(crate) async fn authorize_setting_within(
+        &self,
+        kind: SettingKind,
+        what: &str,
+        timeout: Duration,
+    ) -> Result<(), Refusal> {
+        if self.is_paused() {
+            return Err(Refusal::Paused);
+        }
+        let lasting = self.setting_consent() == SettingConsent::Session;
+        if lasting && self.settings.has(kind) {
+            return Ok(());
+        }
+        let _prompt = self.prompt_lock.lock().await;
+        if lasting && self.settings.has(kind) {
+            return Ok(());
+        }
+
+        let asked = self.approver().ask(ApprovalRequest {
+            subject: Subject::Setting(kind),
+            action: what.into(),
+            lasting,
+        });
+        let action = if lasting {
+            format!("grant setting {}", kind.label())
+        } else {
+            format!("allow setting {}: {what}", kind.label())
+        };
+        let refusal = match tokio::time::timeout(timeout, asked).await {
+            Ok(Ok(Decision::Allow)) => {
+                if self.is_paused() {
+                    return Err(Refusal::Paused);
+                }
+                if lasting {
+                    self.settings.grant(kind);
+                }
+                self.record(None, action, Outcome::Done);
+                return Ok(());
+            }
+            Ok(Ok(Decision::Deny)) | Ok(Err(_)) => Refusal::Denied,
+            Err(_) => Refusal::TimedOut(timeout),
+        };
+        self.record(None, action, Outcome::Refused(refusal.to_string()));
         Err(refusal)
     }
 
@@ -272,6 +327,75 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, Refusal::Paused);
         assert_eq!(fake.asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_setting_asks_once_per_kind() {
+        let fake = Fake::new(Some(Decision::Allow));
+        let (broker, audit) = broker(&fake);
+        let icons = SettingKind::DesktopIcons;
+        broker.authorize_setting(icons, "move 1").await.unwrap();
+        broker.authorize_setting(icons, "move 2").await.unwrap();
+        assert_eq!(fake.asked.load(Ordering::SeqCst), 1);
+        broker
+            .authorize_setting(SettingKind::Wallpaper, "set")
+            .await
+            .unwrap();
+        assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
+        assert!(broker.capabilities.is_empty());
+        assert_eq!(audit.entries()[0].action, "grant setting Desktop icons");
+    }
+
+    #[tokio::test]
+    async fn each_change_asks_every_time() {
+        let fake = Fake::new(Some(Decision::Allow));
+        let (broker, _) = broker(&fake);
+        broker.set_setting_consent(SettingConsent::EachChange);
+        for _ in 0..3 {
+            broker
+                .authorize_setting(SettingKind::Wallpaper, "set")
+                .await
+                .unwrap();
+        }
+        assert_eq!(fake.asked.load(Ordering::SeqCst), 3);
+        assert!(broker.settings.list().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_denied_setting_is_refused_and_audited() {
+        let fake = Fake::new(Some(Decision::Deny));
+        let (broker, audit) = broker(&fake);
+        let err = broker
+            .authorize_setting(SettingKind::Wallpaper, "set")
+            .await
+            .unwrap_err();
+        assert_eq!(err, Refusal::Denied);
+        assert!(!broker.settings.has(SettingKind::Wallpaper));
+        assert!(matches!(audit.entries()[0].outcome, Outcome::Refused(_)));
+    }
+
+    #[tokio::test]
+    async fn a_paused_setting_refuses_without_asking() {
+        let fake = Fake::new(Some(Decision::Allow));
+        let (broker, _) = broker(&fake);
+        broker.pause();
+        let err = broker
+            .authorize_setting(SettingKind::Wallpaper, "set")
+            .await
+            .unwrap_err();
+        assert_eq!(err, Refusal::Paused);
+        assert_eq!(fake.asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_setting_times_out() {
+        let fake = Fake::new(None);
+        let (broker, _) = broker(&fake);
+        let err = broker
+            .authorize_setting_within(SettingKind::Wallpaper, "set", Duration::from_millis(20))
+            .await
+            .unwrap_err();
+        assert_eq!(err, Refusal::TimedOut(Duration::from_millis(20)));
     }
 
     #[tokio::test]

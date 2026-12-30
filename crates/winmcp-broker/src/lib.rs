@@ -10,21 +10,26 @@ pub mod handoff;
 mod kill;
 mod ports;
 mod session;
+mod settings;
 
 pub use audit::{AuditSink, MemoryAudit};
 pub use capabilities::{CapabilityStore, Denied, GrantDuration};
 pub use gate::{PROMPT_TIMEOUT, Refusal};
 pub use kill::KillSwitch;
-pub use ports::{ApprovalRequest, Approver, Decision, DenyAll, NoShields, Shields};
+pub use ports::{ApprovalRequest, Approver, Decision, DenyAll, NoShields, Shields, Subject};
+pub use settings::{SettingConsent, SettingGrants};
 
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use winmcp_core::{AuditEntry, CapabilityId, Outcome};
 
 /// What the other components get a handle to.
 pub struct Broker {
     pub capabilities: CapabilityStore,
+    /// The kinds of system setting the person granted.
+    pub settings: SettingGrants,
+    setting_consent: Mutex<SettingConsent>,
     audit: Arc<dyn AuditSink>,
     // set once at startup. The shields need the broker to pause it, so they
     // cannot be passed to new.
@@ -40,6 +45,8 @@ impl Broker {
     pub fn new(audit: Arc<dyn AuditSink>) -> Self {
         Self {
             capabilities: CapabilityStore::default(),
+            settings: SettingGrants::default(),
+            setting_consent: Mutex::new(SettingConsent::default()),
             audit,
             approver: OnceLock::new(),
             shields: OnceLock::new(),
@@ -57,6 +64,14 @@ impl Broker {
     /// Ignored if shields are set already.
     pub fn set_shields(&self, shields: Arc<dyn Shields>) {
         let _ = self.shields.set(shields);
+    }
+
+    pub fn set_setting_consent(&self, consent: SettingConsent) {
+        *self.setting_consent.lock().unwrap() = consent;
+    }
+
+    pub fn setting_consent(&self) -> SettingConsent {
+        *self.setting_consent.lock().unwrap()
     }
 
     pub fn approver(&self) -> Arc<dyn Approver> {

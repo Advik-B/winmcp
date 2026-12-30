@@ -10,6 +10,7 @@ mod support;
 mod act;
 mod approval;
 mod capture;
+mod desktop;
 mod handoff;
 mod shield;
 

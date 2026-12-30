@@ -52,11 +52,13 @@ fn tools_list_is_portable() {
             "source {source} missing: {schema}"
         );
     }
-    assert!(
-        tools.iter().any(|t| t["name"] == "act"),
-        "no act tool: {}",
-        run.context()
-    );
+    for name in ["act", "desktop", "arrange"] {
+        assert!(
+            tools.iter().any(|t| t["name"] == name),
+            "no {name} tool: {}",
+            run.context()
+        );
+    }
 }
 
 #[test]

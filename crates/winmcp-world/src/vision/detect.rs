@@ -2,7 +2,9 @@
 //! finds interactable regions, with or without text.
 //!
 //! tools/export_detector.py puts the model card's decode in the graph, so the
-//! model returns `[N, 5]` rows of x1, y1, x2, y2, score in the 1280 square.
+//! model returns `[N, 5]` rows of x1, y1, x2, y2, score in input pixels. Its
+//! input size varies: the image fits in the 1280 square, and is padded only to
+//! the next multiple of 32, so a small patch runs fast.
 
 use image::imageops::{self, FilterType};
 use image::{Rgb, RgbImage};
@@ -12,8 +14,10 @@ use winmcp_core::Rect;
 use super::models::{Engine, VisionError};
 use super::ocr::rect_from_corners;
 
-/// The model's square input side.
+/// The longest input edge, from the model card.
 pub const SIDE: u32 = 1280;
+/// The model's largest stride: input sides must be multiples of it.
+const STRIDE: u32 = 32;
 /// From the model card: much higher and real icons and toolbar buttons drop.
 const MIN_SCORE: f32 = 0.05;
 const IOU: f64 = 0.45;
@@ -28,8 +32,8 @@ pub struct Region {
 
 /// `max_scale` caps how far the image may grow to fill the square.
 pub fn detect(engine: &Engine, img: &RgbImage, max_scale: f32) -> Result<Vec<Region>, VisionError> {
-    let (input, scale) = letterbox(img, max_scale);
-    let tensor = Tensor::from_array(([1usize, 3, SIDE as usize, SIDE as usize], input))
+    let (input, scale, (w, h)) = letterbox(img, max_scale);
+    let tensor = Tensor::from_array(([1usize, 3, h as usize, w as usize], input))
         .map_err(|e| VisionError::Run(format!("detector input: {e}")))?;
 
     let mut session = engine.detector.lock().unwrap_or_else(|e| e.into_inner());
@@ -48,25 +52,27 @@ pub fn detect(engine: &Engine, img: &RgbImage, max_scale: f32) -> Result<Vec<Reg
 }
 
 /// The image shrunk or grown to fit the square, pasted at the top left on
-/// grey, as CHW RGB floats in 0..1. Also returns the resize factor.
-pub fn letterbox(img: &RgbImage, max_scale: f32) -> (Vec<f32>, f32) {
+/// grey padded to multiples of 32, as CHW RGB floats in 0..1. Also returns
+/// the resize factor and the input's width and height.
+pub fn letterbox(img: &RgbImage, max_scale: f32) -> (Vec<f32>, f32, (u32, u32)) {
     let scale = (SIDE as f32 / img.width() as f32)
         .min(SIDE as f32 / img.height() as f32)
         .min(max_scale);
     let w = ((img.width() as f32 * scale).round() as u32).clamp(1, SIDE);
     let h = ((img.height() as f32 * scale).round() as u32).clamp(1, SIDE);
     let resized = imageops::resize(img, w, h, FilterType::Triangle);
-    let mut canvas = RgbImage::from_pixel(SIDE, SIDE, Rgb([PAD; 3]));
+    let (cw, ch) = (w.next_multiple_of(STRIDE), h.next_multiple_of(STRIDE));
+    let mut canvas = RgbImage::from_pixel(cw, ch, Rgb([PAD; 3]));
     imageops::replace(&mut canvas, &resized, 0, 0);
 
-    let plane = (SIDE * SIDE) as usize;
+    let plane = (cw * ch) as usize;
     let mut out = vec![0f32; 3 * plane];
     for (i, px) in canvas.pixels().enumerate() {
         for c in 0..3 {
             out[c * plane + i] = px.0[c] as f32 / 255.0;
         }
     }
-    (out, scale)
+    (out, scale, (cw, ch))
 }
 
 /// Keeps the confident rows, drops overlaps, and maps the boxes back to the
@@ -105,16 +111,27 @@ mod tests {
 
     #[test]
     fn letterbox_keeps_the_aspect_and_pads_grey() {
-        let img = RgbImage::from_pixel(640, 320, Rgb([255, 0, 0]));
-        let (data, scale) = letterbox(&img, f32::INFINITY);
+        let img = RgbImage::from_pixel(640, 310, Rgb([255, 0, 0]));
+        let (data, scale, (w, h)) = letterbox(&img, f32::INFINITY);
         assert_eq!(scale, 2.0);
-        let plane = (SIDE * SIDE) as usize;
+        // 1280 x 620, padded down to the next multiple of 32
+        assert_eq!((w, h), (1280, 640));
+        let plane = (w * h) as usize;
         assert_eq!(data.len(), 3 * plane);
         // top left is the image: red
         assert_eq!((data[0], data[plane], data[2 * plane]), (1.0, 0.0, 0.0));
-        // below the 640 high image is the grey pad
-        let below = (700 * SIDE) as usize;
+        // below the 620 high image is the grey pad
+        let below = (630 * w) as usize;
         assert!((data[below] - PAD as f32 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_patch_stays_small() {
+        // a 64 px patch of a frame that was shrunk to half
+        let img = RgbImage::new(64, 64);
+        let (_, scale, size) = letterbox(&img, 0.5);
+        assert_eq!(scale, 0.5);
+        assert_eq!(size, (32, 32));
     }
 
     #[test]

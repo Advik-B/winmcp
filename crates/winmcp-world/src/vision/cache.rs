@@ -166,18 +166,28 @@ pub fn changed(old: &RgbImage, new: &RgbImage) -> Vec<Rect> {
 /// small patch is seen at the same size as in the full frame.
 pub type Run<'a> = dyn FnMut(&RgbImage, f32) -> Result<Vec<Element>, VisionError> + 'a;
 
+/// What [`update`] found.
+#[derive(Debug)]
+pub enum Outcome {
+    /// Nothing changed. The prior map stands, with the frame it came from, so
+    /// a slow fade still adds up to a change later.
+    Same(Cached),
+    /// New elements for the new frame.
+    New(Vec<Element>),
+}
+
 /// The elements of `frame`, reusing `prior` where the frame did not change.
 pub fn update(
     prior: Option<Cached>,
     frame: &RgbImage,
     run: &mut Run,
-) -> Result<Vec<Element>, VisionError> {
+) -> Result<Outcome, VisionError> {
     let Some(prior) = prior else {
-        return run(frame, f32::INFINITY);
+        return run(frame, f32::INFINITY).map(Outcome::New);
     };
     let dirty = changed(&prior.frame, frame);
     if dirty.is_empty() {
-        return Ok(prior.elements);
+        return Ok(Outcome::Same(prior));
     }
     let total = area(&Rect {
         x: 0,
@@ -187,7 +197,7 @@ pub fn update(
     });
     let changed_area: i64 = dirty.iter().map(area).sum();
     if changed_area as f32 > total as f32 * FULL {
-        return run(frame, f32::INFINITY);
+        return run(frame, f32::INFINITY).map(Outcome::New);
     }
 
     // the scale the full frame got, so patches look the same to the detector
@@ -210,7 +220,7 @@ pub fn update(
             elements.push(el);
         }
     }
-    Ok(elements)
+    Ok(Outcome::New(elements))
 }
 
 fn padded(r: Rect, width: u32, height: u32) -> Rect {
@@ -245,6 +255,13 @@ mod tests {
             },
             source: Source::Vision,
             confidence: Some(0.9),
+        }
+    }
+
+    fn new_elements(outcome: Outcome) -> Vec<Element> {
+        match outcome {
+            Outcome::New(elements) => elements,
+            Outcome::Same(_) => panic!("expected a new map"),
         }
     }
 
@@ -302,7 +319,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(runs, 0);
-        assert_eq!(got[0].name, "kept");
+        let Outcome::Same(same) = got else {
+            panic!("expected the same map")
+        };
+        assert_eq!(same.elements[0].name, "kept");
     }
 
     #[test]
@@ -314,11 +334,13 @@ mod tests {
         let mut new = blank();
         new.put_pixel(210, 105, Rgb([0, 0, 0]));
         let mut seen = Vec::new();
-        let got = update(Some(prior), &new, &mut |img, _| {
-            seen.push(img.dimensions());
-            Ok(vec![el(1, 1, "fresh")])
-        })
-        .unwrap();
+        let got = new_elements(
+            update(Some(prior), &new, &mut |img, _| {
+                seen.push(img.dimensions());
+                Ok(vec![el(1, 1, "fresh")])
+            })
+            .unwrap(),
+        );
         // one tile (192..224, 96..128) plus the pad
         assert_eq!(seen, [(64, 64)]);
         let names: Vec<_> = got.iter().map(|e| e.name.as_str()).collect();
@@ -335,11 +357,13 @@ mod tests {
         };
         let new = RgbImage::from_pixel(320, 160, Rgb([0, 0, 0]));
         let mut sizes = Vec::new();
-        let got = update(Some(prior), &new, &mut |img, cap| {
-            sizes.push((img.dimensions(), cap));
-            Ok(vec![el(5, 5, "new")])
-        })
-        .unwrap();
+        let got = new_elements(
+            update(Some(prior), &new, &mut |img, cap| {
+                sizes.push((img.dimensions(), cap));
+                Ok(vec![el(5, 5, "new")])
+            })
+            .unwrap(),
+        );
         assert_eq!(sizes, [((320, 160), f32::INFINITY)]);
         assert_eq!(got[0].name, "new");
     }

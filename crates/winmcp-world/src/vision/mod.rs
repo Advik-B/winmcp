@@ -27,16 +27,24 @@ pub fn vision_map(window: &WindowInfo, frame: &RgbaImage) -> Result<Vec<Element>
     let dir = store::default_dir();
     let prior = cache::get(&key).or_else(|| dir.as_deref().and_then(|d| store::load(d, &key)));
 
-    let elements = cache::update(prior, &rgb, &mut run)?;
-    let cached = cache::Cached {
-        frame: rgb,
-        elements: elements.clone(),
+    let (cached, changed) = match cache::update(prior, &rgb, &mut run)? {
+        cache::Outcome::Same(prior) => (prior, false),
+        cache::Outcome::New(elements) => (
+            cache::Cached {
+                frame: rgb,
+                elements,
+            },
+            true,
+        ),
     };
-    if let Some(dir) = &dir
+    // an unchanged map is on disk already, and a PNG write is not free
+    if changed
+        && let Some(dir) = &dir
         && let Err(e) = store::save(dir, &key, &cached)
     {
         tracing::warn!("could not save the vision map: {e}");
     }
+    let elements = cached.elements.clone();
     cache::put(key, cached);
     Ok(join::number(elements, window.rect.x, window.rect.y))
 }

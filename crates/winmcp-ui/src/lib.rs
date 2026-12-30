@@ -49,3 +49,14 @@ pub fn run_control_window(broker: Arc<Broker>) -> Result<(), slint::PlatformErro
     let _refresh = control::refresh_every(broker, &control, &tray);
     control.run()
 }
+
+/// Runs the Slint event loop on this thread until [`quit`]. It keeps running
+/// with no window open, because the tray is the UI.
+pub fn run_until_quit() -> Result<(), slint::PlatformError> {
+    slint::run_event_loop_until_quit()
+}
+
+/// Ends [`run_until_quit`]. Callable from any thread.
+pub fn quit() {
+    let _ = slint::quit_event_loop();
+}

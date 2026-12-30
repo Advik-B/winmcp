@@ -6,6 +6,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use winmcp_broker::{Broker, MemoryAudit};
+use winmcp_shield::ShieldService;
 
 /// Consent-gated computer use for Windows, over MCP.
 #[derive(Parser)]
@@ -48,9 +49,41 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-#[tokio::main]
-async fn serve() -> anyhow::Result<()> {
+/// One broker process: the MCP server on its own thread, the shields and the
+/// Esc handoff on theirs, and the tray and prompts on the main thread, which
+/// Slint wants. The process ends when the MCP client disconnects, and the
+/// session grants end with it.
+fn serve() -> anyhow::Result<()> {
     let broker = Arc::new(Broker::new(Arc::new(MemoryAudit::default())));
-    tracing::info!("serving MCP on stdio");
-    winmcp_mcp::serve_stdio(broker).await
+    broker.set_approver(Arc::new(winmcp_ui::SlintApprover));
+
+    let (on_click, on_gone) = (broker.clone(), broker.clone());
+    let shields = ShieldService::start(
+        // a click on a shield is a first Esc
+        move |_target| {
+            on_click.pause();
+        },
+        move |target| on_gone.forget_window(target),
+    )?;
+    broker.set_shields(shields);
+    // without Esc the person cannot take back control, so do not serve
+    winmcp_broker::handoff::start(broker.clone())?;
+
+    let _ui = winmcp_ui::start(broker.clone())?;
+    let mcp = std::thread::Builder::new()
+        .name("winmcp-mcp".into())
+        .spawn(move || {
+            let res = tokio::runtime::Runtime::new()
+                .map_err(anyhow::Error::from)
+                .and_then(|rt| {
+                    tracing::info!("serving MCP on stdio");
+                    rt.block_on(winmcp_mcp::serve_stdio(broker))
+                });
+            winmcp_ui::quit();
+            res
+        })?;
+
+    winmcp_ui::run_until_quit()?;
+    mcp.join()
+        .map_err(|_| anyhow::anyhow!("the MCP thread panicked"))?
 }

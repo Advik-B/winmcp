@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use winmcp_core::{ChangeInfo, SettingKind};
 
 use crate::com::desktop::{self, IconsBefore};
+use crate::scene::theme::{self, ThemeBefore};
 use crate::scene::wallpaper::{self, WallpaperBefore};
 use crate::scene::{SceneError, keep};
 
@@ -31,6 +32,7 @@ pub const KEEP: usize = 50;
 pub enum Undo {
     Icons(IconsBefore),
     Wallpaper(WallpaperBefore),
+    Theme(ThemeBefore),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +112,7 @@ impl History {
             .filter_map(|n| self.load(n))
             .flat_map(|c| match c.undo {
                 Undo::Wallpaper(w) => w.monitors.into_iter().filter_map(|m| m.kept).collect(),
-                Undo::Icons(_) => Vec::new(),
+                Undo::Icons(_) | Undo::Theme(_) => Vec::new(),
             })
             .collect();
         keep::sweep(&images, &needed);
@@ -249,6 +251,11 @@ pub fn undo(change: &Change) -> Result<Restored, SceneError> {
         Undo::Wallpaper(before) => {
             let (notes, retry) = wallpaper::restore(before)?;
             Restored { notes, retry }
+        }
+        // the registry takes every value back, or none
+        Undo::Theme(before) => {
+            theme::restore(before)?;
+            Restored::default()
         }
     })
 }

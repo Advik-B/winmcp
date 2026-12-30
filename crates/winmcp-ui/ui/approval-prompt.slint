@@ -7,6 +7,10 @@ export component ApprovalPrompt inherits Window {
     in property <string> pid;
     in property <string> class;
     in property <string> action;
+    // a system setting, not a window: then window-title names the setting
+    in property <bool> setting;
+    // what Allow covers, and for how long
+    in property <string> scope;
     in property <int> seconds-left: 60;
 
     callback allow();
@@ -18,11 +22,19 @@ export component ApprovalPrompt inherits Window {
 
     VerticalBox {
         Text {
-            text: "Claude wants to act on this window";
+            text: root.setting ? "Claude wants to change a system setting" : "Claude wants to act on this window";
             font-size: 16px;
             font-weight: 700;
         }
-        GroupBox {
+        if root.setting: GroupBox {
+            title: "Setting";
+            Text {
+                text: root.window-title;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+        if !root.setting: GroupBox {
             title: "Window";
             VerticalLayout {
                 spacing: 4px;
@@ -46,7 +58,7 @@ export component ApprovalPrompt inherits Window {
             wrap: word-wrap;
         }
         Text {
-            text: "Claude can act on everything inside this window, including its other tabs. Other windows of the same app ask again. The grant lasts until WinMCP stops, you revoke it, or you press Win+Shift+Esc.";
+            text: root.scope;
             wrap: word-wrap;
             opacity: 0.8;
         }

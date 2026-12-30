@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use tokio::sync::oneshot;
-use winmcp_broker::{ApprovalRequest, Approver, Decision, PROMPT_TIMEOUT};
+use winmcp_broker::{ApprovalRequest, Approver, Decision, PROMPT_TIMEOUT, Subject};
 
 use crate::ApprovalPrompt;
 
@@ -36,13 +36,39 @@ impl Approver for SlintApprover {
     }
 }
 
+/// What Allow covers, in words for the person.
+fn scope(req: &ApprovalRequest) -> String {
+    const UNTIL: &str = "until WinMCP stops, you revoke it, or you press Win+Shift+Esc";
+    match (&req.subject, req.lasting) {
+        (Subject::Window(_), _) => format!(
+            "Claude can act on everything inside this window, including its other tabs. \
+             Other windows of the same app ask again. The grant lasts {UNTIL}."
+        ),
+        (Subject::Setting(kind), true) => format!(
+            "Later changes to {} do not ask again {UNTIL}. You can undo each change.",
+            kind.label().to_lowercase()
+        ),
+        (Subject::Setting(_), false) => {
+            "This allows this change only. The next one asks again. You can undo it.".into()
+        }
+    }
+}
+
 fn open(req: ApprovalRequest, tx: oneshot::Sender<Decision>) -> Result<(), slint::PlatformError> {
     let prompt = ApprovalPrompt::new()?;
-    let w = &req.window;
-    prompt.set_window_title(w.title.as_str().into());
-    prompt.set_image(w.image_path.display().to_string().into());
-    prompt.set_pid(w.pid.to_string().into());
-    prompt.set_class(w.class.as_str().into());
+    match &req.subject {
+        Subject::Window(w) => {
+            prompt.set_window_title(w.title.as_str().into());
+            prompt.set_image(w.image_path.display().to_string().into());
+            prompt.set_pid(w.pid.to_string().into());
+            prompt.set_class(w.class.as_str().into());
+        }
+        Subject::Setting(kind) => {
+            prompt.set_setting(true);
+            prompt.set_window_title(kind.label().into());
+        }
+    }
+    prompt.set_scope(scope(&req).into());
     prompt.set_action(req.action.as_str().into());
     prompt.set_seconds_left(PROMPT_TIMEOUT.as_secs() as i32);
 

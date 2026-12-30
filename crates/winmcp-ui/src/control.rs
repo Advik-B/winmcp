@@ -9,15 +9,22 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use winmcp_broker::Broker;
-use winmcp_core::{CapabilityId, Outcome};
+use winmcp_core::{CapabilityId, Outcome, SettingKind};
 
 use crate::{ControlWindow, GrantRow, Tray, icon};
 
 const AUDIT_LINES: usize = 20;
 
-/// The grant ids behind the rows on screen, so Revoke on row i revokes what
+/// What a row on screen is a grant for.
+#[derive(Clone, Copy)]
+enum Grant {
+    Window(CapabilityId),
+    Setting(SettingKind),
+}
+
+/// The grants behind the rows on screen, so Revoke on row i revokes what
 /// the person saw.
-type Shown = Rc<RefCell<Vec<CapabilityId>>>;
+type Shown = Rc<RefCell<Vec<Grant>>>;
 
 thread_local! {
     static SHOWN: Shown = Shown::default();
@@ -27,8 +34,14 @@ pub fn wire(broker: &Arc<Broker>, control: &ControlWindow, tray: &Tray) {
     let b = broker.clone();
     control.on_revoke(move |row| {
         let id = SHOWN.with(|s| s.borrow().get(row as usize).copied());
-        if let Some(id) = id {
-            b.revoke(id);
+        match id {
+            Some(Grant::Window(id)) => {
+                b.revoke(id);
+            }
+            Some(Grant::Setting(kind)) => {
+                b.revoke_setting(kind);
+            }
+            None => {}
         }
     });
     let b = broker.clone();
@@ -76,7 +89,14 @@ pub fn refresh_every(broker: Arc<Broker>, control: &ControlWindow, tray: &Tray) 
         let paused = broker.is_paused();
         let mut grants = broker.capabilities.list();
         grants.sort_by(|a, b| a.title.cmp(&b.title));
-        SHOWN.with(|s| *s.borrow_mut() = grants.iter().map(|g| g.id).collect());
+        let settings = broker.settings.list();
+        SHOWN.with(|s| {
+            *s.borrow_mut() = grants
+                .iter()
+                .map(|g| Grant::Window(g.id))
+                .chain(settings.iter().map(|(k, _)| Grant::Setting(*k)))
+                .collect()
+        });
         let rows: Vec<GrantRow> = grants
             .iter()
             .map(|g| GrantRow {
@@ -84,6 +104,11 @@ pub fn refresh_every(broker: Arc<Broker>, control: &ControlWindow, tray: &Tray) 
                 image: g.target.image_path.display().to_string().into(),
                 window: format!("{:#x}", g.target.hwnd as usize).into(),
             })
+            .chain(settings.iter().map(|(k, _)| GrantRow {
+                title: k.label().into(),
+                image: "System setting".into(),
+                window: SharedString::new(),
+            }))
             .collect();
         let audit: Vec<SharedString> = broker
             .recent_audit(AUDIT_LINES)
@@ -100,7 +125,8 @@ pub fn refresh_every(broker: Arc<Broker>, control: &ControlWindow, tray: &Tray) 
             })
             .collect();
 
-        tray.set_controlled(rows.len() as i32);
+        // the tray counts apps, so setting grants stay out of it
+        tray.set_controlled(grants.len() as i32);
         tray.set_paused(paused);
         if last_paused != Some(paused) {
             tray.set_picture(icon::tray(paused));

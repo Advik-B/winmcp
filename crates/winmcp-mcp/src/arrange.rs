@@ -316,12 +316,24 @@ async fn undo(
 
     let res = blocking(move || {
         let mut text = Vec::new();
-        for c in &pending {
-            let notes = history::undo(c)
+        for (i, c) in pending.iter().enumerate() {
+            let restored = history::undo(c)
                 .map_err(|e| ToolError::Partial(format!("{} {e}", undone(&text))))?;
-            history.forget(&c.id)?;
             text.push(format!("Undid {}: {}", c.id, c.what));
-            text.extend(notes);
+            text.extend(restored.notes);
+            if restored.retry {
+                // the rest of the stack waits, or a retry of this change
+                // would lay its old state over theirs
+                text.push(format!(
+                    "{} stays in the history, so you can undo it again to finish it.",
+                    c.id
+                ));
+                if let Some(next) = pending.get(i + 1) {
+                    text.push(format!("The undo stopped before {}.", next.id));
+                }
+                break;
+            }
+            history.forget(&c.id)?;
         }
         Ok(text.join(" "))
     })

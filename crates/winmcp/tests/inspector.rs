@@ -46,6 +46,12 @@ fn tools_list_is_portable() {
             "{mode} missing: {schema}"
         );
     }
+    for source in ["uia", "com", "vision"] {
+        assert!(
+            schema.contains(&format!("\"{source}\"")),
+            "source {source} missing: {schema}"
+        );
+    }
     assert!(
         tools.iter().any(|t| t["name"] == "act"),
         "no act tool: {}",

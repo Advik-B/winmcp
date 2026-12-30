@@ -1,0 +1,72 @@
+import { Button, GroupBox, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+// What the person sees is what the server resolved, never what Claude said.
+export component ApprovalPrompt inherits Window {
+    in property <string> window-title;
+    in property <string> image;
+    in property <string> pid;
+    in property <string> class;
+    in property <string> action;
+    in property <int> seconds-left: 60;
+
+    callback allow();
+    callback deny();
+
+    title: "WinMCP: allow Claude to act?";
+    always-on-top: true;
+    preferred-width: 480px;
+
+    VerticalBox {
+        Text {
+            text: "Claude wants to act on this window";
+            font-size: 16px;
+            font-weight: 700;
+        }
+        GroupBox {
+            title: "Window";
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: root.window-title == "" ? "(no title)" : root.window-title;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.image;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Process \{root.pid}, window class \{root.class}";
+                    opacity: 0.7;
+                }
+            }
+        }
+        Text {
+            text: root.action;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Claude can act on everything inside this window, including its other tabs. Other windows of the same app ask again. The grant lasts until WinMCP stops, you revoke it, or you press Win+Shift+Esc.";
+            wrap: word-wrap;
+            opacity: 0.8;
+        }
+        HorizontalBox {
+            padding: 0;
+            Text {
+                text: "Denies in \{root.seconds-left} s";
+                opacity: 0.6;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Deny";
+                clicked => { root.deny(); }
+            }
+            Button {
+                text: "Allow";
+                primary: true;
+                clicked => { root.allow(); }
+            }
+        }
+    }
+}

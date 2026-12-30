@@ -1,0 +1,37 @@
+// the icon is drawn in Rust: the tray wants plain RGBA pixels
+export component Tray inherits SystemTrayIcon {
+    in property <bool> paused;
+    in property <int> controlled;
+    in property <image> picture;
+
+    callback open();
+    callback pause();
+    callback resume();
+    callback stop-all();
+
+    icon: root.picture;
+    tooltip: paused ? "WinMCP: paused" : controlled == 1 ? "WinMCP: 1 app under control" : "WinMCP: \{controlled} apps under control";
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem {
+            title: "Open WinMCP";
+            activated => { root.open(); }
+        }
+        MenuItem {
+            title: root.paused ? "Resume" : "Pause";
+            activated => {
+                if root.paused {
+                    root.resume();
+                } else {
+                    root.pause();
+                }
+            }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Stop everything (Win+Shift+Esc)";
+            activated => { root.stop-all(); }
+        }
+    }
+}

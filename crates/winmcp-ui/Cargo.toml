@@ -6,6 +6,10 @@ publish.workspace = true
 
 [dependencies]
 slint = "1.19.1"
+tokio = { version = "1.55.1", features = ["sync"] }
+tracing = "0.1.45"
+winmcp-broker = { version = "0.1.0", path = "../winmcp-broker" }
+winmcp-core = { version = "0.1.0", path = "../winmcp-core" }
 
 [lints]
 workspace = true

@@ -41,7 +41,10 @@ fn main() -> anyhow::Result<()> {
 
     match Cli::parse().command.unwrap_or(Command::Serve) {
         Command::Serve => serve(),
-        Command::Ui => Ok(winmcp_ui::run_control_window()?),
+        Command::Ui => {
+            let broker = Arc::new(Broker::new(Arc::new(MemoryAudit::default())));
+            Ok(winmcp_ui::run_control_window(broker)?)
+        }
     }
 }
 

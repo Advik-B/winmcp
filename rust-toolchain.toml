@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]
+# i686 is for the 32-bit hook DLL
+targets = ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc"]

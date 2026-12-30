@@ -115,13 +115,13 @@ pub fn is_thin(elements: &[Element]) -> bool {
         .filter(|e| e.role == "titlebar" || (e.role == "menubar" && e.name.starts_with("System")))
         .map(|e| e.rect)
         .collect();
+    // by centre, not by full containment: the caption buttons stick out of
+    // the title bar by a pixel or two
     let in_chrome = |e: &Element| {
-        chrome.iter().any(|c| {
-            e.rect.x >= c.x
-                && e.rect.y >= c.y
-                && e.rect.x + e.rect.width <= c.x + c.width
-                && e.rect.y + e.rect.height <= c.y + c.height
-        })
+        let (x, y) = (e.rect.x + e.rect.width / 2, e.rect.y + e.rect.height / 2);
+        chrome
+            .iter()
+            .any(|c| x >= c.x && y >= c.y && x < c.x + c.width && y < c.y + c.height)
     };
     elements
         .iter()
@@ -196,6 +196,35 @@ mod tests {
             el("Maximize", 500, 2),
             el("Close", 550, 2),
             system,
+        ];
+        assert!(is_thin(&elements));
+    }
+
+    /// The UIA map of a real framed window with no controls, from a
+    /// foreground run: the caption buttons stick out of the title bar.
+    #[test]
+    fn a_real_empty_window_is_thin() {
+        let at = |role: &str, name: &str, x, y, width, height| Element {
+            id: String::new(),
+            role: role.into(),
+            name: name.into(),
+            rect: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            source: Source::Uia,
+            confidence: None,
+        };
+        let elements = [
+            at("window", "WinMCP vision test", 200, 200, 641, 481),
+            at("titlebar", "", 240, 203, 589, 50),
+            at("menubar", "System", 212, 212, 40, 40),
+            at("menuitem", "System", 212, 212, 40, 40),
+            at("button", "Minimize", 584, 201, 83, 52),
+            at("button", "Maximize", 666, 201, 82, 52),
+            at("button", "Close", 747, 201, 83, 52),
         ];
         assert!(is_thin(&elements));
     }

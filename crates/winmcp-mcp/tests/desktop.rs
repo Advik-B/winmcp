@@ -125,7 +125,15 @@ async fn lists_desktop_and_arrange() -> anyhow::Result<()> {
     }
     let arrange = tools.iter().find(|t| t.name == "arrange").unwrap();
     let schema = serde_json::to_string(&arrange.input_schema)?;
-    for word in ["move_icons", "set_wallpaper", "undo", "fill", "span"] {
+    for word in [
+        "move_icons",
+        "set_wallpaper",
+        "set_theme",
+        "undo",
+        "fill",
+        "span",
+        "wallpaper",
+    ] {
         assert!(
             schema.contains(&format!("\"{word}\"")),
             "{word} missing: {schema}"
@@ -167,6 +175,8 @@ async fn bad_arrange_calls_never_ask() -> anyhow::Result<()> {
                 "wallpapers": [{ "monitor": 0, "path": "C:\\no\\such\\winmcp.png" }] }),
         json!({ "action": "set_wallpaper", "wallpapers": [{ "monitor": 99, "path": "x.png" }] }),
         json!({ "action": "set_wallpaper", "background": "blue" }),
+        json!({ "action": "set_theme" }),
+        json!({ "action": "set_theme", "accent": "blue" }),
         json!({ "action": "undo" }),
         json!({ "action": "undo", "change": "u7" }),
     ];
@@ -177,6 +187,36 @@ async fn bad_arrange_calls_never_ask() -> anyhow::Result<()> {
     assert_eq!(s.asked(), 0);
     let res = s.call("arrange", json!({ "action": "undo" })).await?;
     assert!(text(&res).contains("nothing to undo"), "{}", text(&res));
+    s.end().await
+}
+
+#[tokio::test]
+async fn a_denied_theme_is_refused_and_changes_nothing() -> anyhow::Result<()> {
+    let s = Session::start().await?;
+    let before = s.call("desktop", json!({})).await?;
+    let res = s
+        .call(
+            "arrange",
+            json!({ "action": "set_theme", "apps": "light", "system": "dark",
+                    "accent": "#c42b1c", "accent_on_title_bars": true }),
+        )
+        .await?;
+    assert_eq!(res.is_error, Some(true));
+    assert!(text(&res).contains("did not allow"), "{}", text(&res));
+    let req = s.approver.1.lock().unwrap()[0].clone();
+    assert_eq!(req.subject, Subject::Setting(SettingKind::Theme));
+    assert_eq!(
+        req.action,
+        "Set apps to light mode, Windows to dark mode, the accent colour to #c42b1c, the \
+         accent on title bars."
+    );
+    let after = s.call("desktop", json!({})).await?;
+    let theme = |r: &CallToolResult| -> Value {
+        serde_json::from_str::<Value>(r.content[0].as_text().unwrap().text.as_str()).unwrap()
+            ["theme"]
+            .clone()
+    };
+    assert_eq!(theme(&before), theme(&after));
     s.end().await
 }
 

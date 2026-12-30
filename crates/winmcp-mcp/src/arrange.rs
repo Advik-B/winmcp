@@ -12,9 +12,11 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use winmcp_broker::Broker;
-use winmcp_core::{GridCell, SettingKind, WallpaperPosition};
+use winmcp_core::{GridCell, SettingKind, ThemeMode, WallpaperPosition};
 use winmcp_world::history::{self, History, Undo};
-use winmcp_world::scene::{self, MovePlan, Place};
+use winmcp_world::scene::colour;
+use winmcp_world::scene::theme::Accent;
+use winmcp_world::scene::{self, AccentChoice, ModeChoice, MovePlan, Place, ThemeAsk};
 
 use crate::tool::{ToolError, blocking, fail, finish};
 
@@ -26,8 +28,20 @@ pub enum ArrangeKind {
     /// Set the wallpaper of monitors. Give `wallpapers`, `position` or
     /// `background`.
     SetWallpaper,
+    /// Set light or dark mode and the accent colour. Give `apps`, `system`,
+    /// `accent`, `accent_on_taskbar` or `accent_on_title_bars`.
+    SetTheme,
     /// Undo the last change, or every change back to `change`.
     Undo,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ModeArg {
+    Light,
+    Dark,
+    /// Light for a bright wallpaper on the primary monitor, dark otherwise.
+    Wallpaper,
 }
 
 /// One icon move. Give `x` and `y`, or `monitor`, `column` and `row`.
@@ -91,6 +105,30 @@ pub struct ArrangeArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub background: Option<String>,
+    /// For `set_theme`: the mode of apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ModeArg")]
+    pub apps: Option<ModeArg>,
+    /// For `set_theme`: the mode of Windows itself: the taskbar, Start and
+    /// the notification area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ModeArg")]
+    pub system: Option<ModeArg>,
+    /// For `set_theme`: `#rrggbb`, `wallpaper` for the main colour of the
+    /// primary monitor's wallpaper, or `auto` to let Windows pick it from the
+    /// wallpaper now and on every wallpaper change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub accent: Option<String>,
+    /// For `set_theme`: show the accent on Start and the taskbar. Windows
+    /// shows it only while `system` is dark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub accent_on_taskbar: Option<bool>,
+    /// For `set_theme`: show the accent on window title bars and borders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub accent_on_title_bars: Option<bool>,
     /// For `undo`: the change id from `desktop`, such as `u3`. Undoes it and
     /// every later change. Leave it out to undo the last change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +144,7 @@ pub async fn arrange(
     match args.action {
         ArrangeKind::MoveIcons => move_icons(broker, history, args.moves).await,
         ArrangeKind::SetWallpaper => set_wallpaper(broker, history, args).await,
+        ArrangeKind::SetTheme => set_theme(broker, history, args).await,
         ArrangeKind::Undo => undo(broker, history, args.change).await,
     }
 }
@@ -299,7 +338,7 @@ async fn undo(
     };
 
     // one gate per kind of setting the undo touches
-    for kind in [SettingKind::DesktopIcons, SettingKind::Wallpaper] {
+    for kind in SettingKind::ALL {
         if !pending.iter().any(|c| c.setting == kind) {
             continue;
         }
@@ -335,6 +374,137 @@ async fn undo(
             }
             history.forget(&c.id)?;
         }
+        Ok(text.join(" "))
+    })
+    .await;
+    finish(broker, None, audit, res, |text| {
+        Ok(vec![ContentBlock::text(text)])
+    })
+}
+
+fn mode_choice(m: ModeArg) -> ModeChoice {
+    match m {
+        ModeArg::Light => ModeChoice::Fixed(ThemeMode::Light),
+        ModeArg::Dark => ModeChoice::Fixed(ThemeMode::Dark),
+        ModeArg::Wallpaper => ModeChoice::Wallpaper,
+    }
+}
+
+fn accent_choice(s: &str) -> Result<AccentChoice, ToolError> {
+    match s {
+        "wallpaper" => Ok(AccentChoice::Wallpaper),
+        "auto" => Ok(AccentChoice::Automatic),
+        _ => colour::parse_hex(s)
+            .map(AccentChoice::Colour)
+            .ok_or_else(|| {
+                ToolError::BadArgs(format!(
+                    "`{s}` is not an accent. Use #rrggbb, `wallpaper` or `auto`"
+                ))
+            }),
+    }
+}
+
+fn mode_name(m: ThemeMode) -> &'static str {
+    match m {
+        ThemeMode::Light => "light",
+        ThemeMode::Dark => "dark",
+    }
+}
+
+fn describe_theme(change: &scene::ThemeChange) -> String {
+    let p = &change.plan;
+    let mut parts = Vec::new();
+    match (p.apps, p.system) {
+        (Some(a), Some(s)) if a == s => {
+            parts.push(format!("apps and Windows to {} mode", mode_name(a)))
+        }
+        (a, s) => {
+            if let Some(a) = a {
+                parts.push(format!("apps to {} mode", mode_name(a)));
+            }
+            if let Some(s) = s {
+                parts.push(format!("Windows to {} mode", mode_name(s)));
+            }
+        }
+    }
+    match p.accent {
+        Some(Accent::Colour(c)) => {
+            parts.push(format!("the accent colour to {}", colour::to_hex(c)))
+        }
+        Some(Accent::Automatic) => {
+            parts.push("the accent colour to follow the wallpaper, picked by Windows".into())
+        }
+        None => {}
+    }
+    for (on, place) in [
+        (p.accent_on_taskbar, "Start and the taskbar"),
+        (p.accent_on_title_bars, "title bars"),
+    ] {
+        match on {
+            Some(true) => parts.push(format!("the accent on {place}")),
+            Some(false) => parts.push(format!("no accent on {place}")),
+            None => {}
+        }
+    }
+    let mut what = format!("Set {}.", parts.join(", "));
+    if let Some(w) = &change.wallpaper {
+        what.push_str(&format!(" The colours come from {}.", w.display()));
+    }
+    what
+}
+
+async fn set_theme(
+    broker: &Broker,
+    history: History,
+    args: ArrangeArgs,
+) -> Result<CallToolResult, ErrorData> {
+    let audit = "arrange set_theme".to_owned();
+    let accent = match args.accent.as_deref().map(accent_choice).transpose() {
+        Ok(a) => a,
+        Err(e) => return fail(broker, None, audit, e),
+    };
+    let ask = ThemeAsk {
+        apps: args.apps.map(mode_choice),
+        system: args.system.map(mode_choice),
+        accent,
+        accent_on_taskbar: args.accent_on_taskbar,
+        accent_on_title_bars: args.accent_on_title_bars,
+    };
+    if ask == ThemeAsk::default() {
+        return fail(
+            broker,
+            None,
+            audit,
+            ToolError::BadArgs(
+                "set_theme needs `apps`, `system`, `accent`, `accent_on_taskbar` or \
+                 `accent_on_title_bars`"
+                    .into(),
+            ),
+        );
+    }
+    let change = match blocking(move || Ok(scene::plan_theme(ask)?)).await {
+        Ok(c) => c,
+        Err(e) => return fail(broker, None, audit, e),
+    };
+    let what = describe_theme(&change);
+    let audit = format!("arrange: {what}");
+    if let Err(e) = broker.authorize_setting(SettingKind::Theme, &what).await {
+        return fail(broker, None, audit, e);
+    }
+
+    let res = blocking(move || {
+        let before = scene::apply_theme(&change.plan)?;
+        let kept = history.push(SettingKind::Theme, &what, Undo::Theme(before));
+        let mut text = vec![format!("Done. {what}")];
+        let theme = scene::theme::read();
+        if theme.accent_on_taskbar && theme.system == ThemeMode::Light {
+            text.push(
+                "Windows shows the accent on the taskbar only in dark mode, so it is hidden \
+                 while Windows is light."
+                    .into(),
+            );
+        }
+        text.push(undo_line(kept));
         Ok(text.join(" "))
     })
     .await;
@@ -384,6 +554,17 @@ mod tests {
         assert!(place(&mv(Some(1), None, None)).is_err());
         assert!(place(&mv(Some(1), Some(2), Some((0, 2, 3)))).is_err());
         assert!(place(&mv(None, None, None)).is_err());
+    }
+
+    #[test]
+    fn accents() {
+        assert_eq!(accent_choice("wallpaper").unwrap(), AccentChoice::Wallpaper);
+        assert_eq!(accent_choice("auto").unwrap(), AccentChoice::Automatic);
+        assert_eq!(
+            accent_choice("#0078d4").unwrap(),
+            AccentChoice::Colour([0, 0x78, 0xd4])
+        );
+        assert!(accent_choice("blue").is_err());
     }
 
     #[test]

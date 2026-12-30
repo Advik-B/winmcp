@@ -32,7 +32,8 @@ Capturing is free. The first `act` on a window asks the person, and later ones o
 window do not. If a call says the person paused WinMCP, they pressed Esc or clicked the \
 shield: stop and wait for them. \
 For the desktop itself, call `desktop`: the monitors, each one's wallpaper, and the icons, each \
-with a pixel rect and a grid cell. `arrange` moves icons, sets wallpapers and undoes changes. \
+with a pixel rect and a grid cell. `arrange` moves icons, sets wallpapers, sets light or dark mode and the accent colour, \
+and undoes changes. \
 The first change of each kind asks the person. Grid cell to pixels: x = work_area.x + \
 margin.width + column * cell.width, y = work_area.y + margin.height + row * cell.height.";
 
@@ -84,8 +85,8 @@ impl WinMcp {
 
     #[tool(
         description = "Read the desktop: the monitors (each with its index, rect, work area \
-        and wallpaper), the wallpaper position and background colour, the desktop icons, and the \
-        changes you can undo. Each icon has an id (`i3`), a `rect` in screen pixels, and the grid \
+        and wallpaper), the wallpaper position and background colour, the desktop icons, the theme \
+        (light or dark mode and the accent colour), and the changes you can undo. Each icon has an id (`i3`), a `rect` in screen pixels, and the grid \
         `cell` that holds its centre: column = floor((centre x - work_area.x - margin.width) / \
         cell.width), and the same for rows. Icon ids hold until the next `desktop` call. Reading \
         is free."
@@ -103,7 +104,10 @@ impl WinMcp {
         at (0, 0), margin 0x0, cell 75x100: column 2, row 3 is the pixel (150, 300). Columns and \
         rows count from 0. A move turns off auto-arrange and align to grid, or the icons would \
         not stay. `set_wallpaper` sets the image of each monitor, and the position and \
-        background colour, which all monitors share. `undo` puts back the last change, or every \
+        background colour, which all monitors share. `set_theme` sets light or dark mode for \
+        `apps` and for Windows itself (`system`), each `light`, `dark` or `wallpaper` (light for a \
+        bright wallpaper). `accent` is `#rrggbb`, `wallpaper` (its main colour) or `auto` (Windows \
+        picks it from the wallpaper, also later). `undo` puts back the last change, or every \
         change back to `change`. The first change of each kind asks the person."
     )]
     async fn arrange(

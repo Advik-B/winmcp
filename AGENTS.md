@@ -52,6 +52,8 @@ Write scripts in Python and run them with `uv run`. Do not write shell, PowerShe
 
 Keep files under about 600 lines. When a file grows past that, split it into a folder by responsibility.
 
+Agents change files with their own Edit and Write tools. Do not edit files through scripts or shell commands, such as a Python script that replaces text, or `sed` or `Set-Content`.
+
 ## Docs
 
 Write docs in simple technical English, for humans. Use short sentences and one name per thing. The README is for users: what WinMCP does, how to install it, and how to use it. Put developer detail somewhere else.

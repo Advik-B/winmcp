@@ -273,9 +273,12 @@ async fn set_wallpaper(
     }
 
     let res = blocking(move || {
-        let before = scene::apply_wallpapers(&plan)?;
+        let (before, notes) = scene::apply_wallpapers(&plan, history.images().as_deref())?;
         let kept = history.push(SettingKind::Wallpaper, &what, Undo::Wallpaper(before));
-        Ok(format!("Done. {}", undo_line(kept)))
+        let mut text = vec!["Done.".to_owned()];
+        text.extend(notes);
+        text.push(undo_line(kept));
+        Ok(text.join(" "))
     })
     .await;
     finish(broker, None, audit, res, |text| {

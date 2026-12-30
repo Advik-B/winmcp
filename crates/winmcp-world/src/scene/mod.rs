@@ -5,20 +5,24 @@
 //! ids before the person is asked, so a bad call never opens a prompt. Then
 //! `apply_*` makes the change and returns the state it replaced, for undo.
 
+pub mod colour;
 pub mod icons;
 pub mod keep;
 pub mod monitors;
+pub mod theme;
 pub mod wallpaper;
 
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::POINT;
-use winmcp_core::{GridCell, IconLayout, Monitor, Scene, Size, WallpaperPosition};
+use winmcp_core::{GridCell, IconLayout, Monitor, Scene, Size, ThemeMode, WallpaperPosition};
 
 use crate::com::desktop::{self, IconsBefore, Landed, Layout};
 use crate::com::{self, ComError};
 use crate::history::History;
+use colour::Rgb;
 use monitors::Grid;
+use theme::{Accent, ThemeBefore, ThemePlan};
 use wallpaper::{WallpaperBefore, WallpaperPlan};
 
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +56,12 @@ pub enum SceneError {
     BadColour(String),
     #[error("{0} appears twice in one call")]
     Twice(String),
+    #[error("the theme could not be written: {0}")]
+    Theme(String),
+    #[error(transparent)]
+    Colour(#[from] colour::ReadError),
+    #[error("the primary monitor has no wallpaper to take colours from")]
+    NoWallpaper,
 }
 
 /// The scene, and a note for Claude when a part could not be read.
@@ -86,6 +96,7 @@ pub fn read() -> Result<SceneRead, SceneError> {
             monitors,
             wallpaper,
             icons,
+            theme: theme::read(),
             changes: History::default().list(),
         },
         notes,
@@ -214,6 +225,101 @@ pub fn apply_wallpapers(
     wallpaper::apply(plan, keep_dir)
 }
 
+/// A mode Claude asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeChoice {
+    Fixed(ThemeMode),
+    /// Light for a bright wallpaper, dark otherwise.
+    Wallpaper,
+}
+
+/// An accent Claude asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentChoice {
+    Colour(Rgb),
+    /// WinMCP takes the wallpaper's main colour.
+    Wallpaper,
+    /// Windows picks it from the wallpaper, now and on every change.
+    Automatic,
+}
+
+/// A theme change as Claude asks for it. None leaves a part as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThemeAsk {
+    pub apps: Option<ModeChoice>,
+    pub system: Option<ModeChoice>,
+    pub accent: Option<AccentChoice>,
+    pub accent_on_taskbar: Option<bool>,
+    pub accent_on_title_bars: Option<bool>,
+}
+
+/// A checked theme change, and the wallpaper it read, if any.
+#[derive(Debug, Clone)]
+pub struct ThemeChange {
+    pub plan: ThemePlan,
+    pub wallpaper: Option<PathBuf>,
+}
+
+/// The picture on the primary monitor: its file, or Windows' own copy of it
+/// when the file is gone.
+fn primary_picture() -> Result<PathBuf, SceneError> {
+    let mut monitors = monitors::list();
+    wallpaper::read(&mut monitors)?;
+    let path = monitors
+        .iter()
+        .find(|m| m.primary)
+        .and_then(|m| m.wallpaper.clone())
+        .ok_or(SceneError::NoWallpaper)?;
+    if path.is_file() {
+        return Ok(path);
+    }
+    std::env::var_os("APPDATA")
+        .map(|d| PathBuf::from(d).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"))
+        .filter(|p| p.is_file())
+        .ok_or(SceneError::NoWallpaper)
+}
+
+/// Resolves the choices that read the wallpaper, so the prompt shows the
+/// exact colours.
+pub fn plan_theme(ask: ThemeAsk) -> Result<ThemeChange, SceneError> {
+    com::join_mta();
+    let wants = |m: Option<ModeChoice>| m == Some(ModeChoice::Wallpaper);
+    let mut wallpaper = None;
+    let mut reading = None;
+    if wants(ask.apps) || wants(ask.system) || ask.accent == Some(AccentChoice::Wallpaper) {
+        let path = primary_picture()?;
+        reading = Some(colour::read_wallpaper(&path)?);
+        wallpaper = Some(path);
+    }
+    let mode = |m: Option<ModeChoice>| {
+        m.map(|m| match (m, reading) {
+            (ModeChoice::Fixed(f), _) => f,
+            (ModeChoice::Wallpaper, Some(r)) => r.mode,
+            (ModeChoice::Wallpaper, None) => ThemeMode::Dark,
+        })
+    };
+    let accent = ask.accent.map(|a| match (a, reading) {
+        (AccentChoice::Colour(c), _) => Accent::Colour(c),
+        (AccentChoice::Wallpaper, Some(r)) => Accent::Colour(r.accent),
+        (AccentChoice::Wallpaper, None) | (AccentChoice::Automatic, _) => Accent::Automatic,
+    });
+    Ok(ThemeChange {
+        plan: ThemePlan {
+            apps: mode(ask.apps),
+            system: mode(ask.system),
+            accent,
+            accent_on_taskbar: ask.accent_on_taskbar,
+            accent_on_title_bars: ask.accent_on_title_bars,
+        },
+        wallpaper,
+    })
+}
+
+/// Changes the theme. Returns the state it replaced.
+pub fn apply_theme(plan: &ThemePlan) -> Result<ThemeBefore, SceneError> {
+    theme::apply(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use winmcp_core::Rect;
@@ -278,6 +384,26 @@ mod tests {
             err.to_string(),
             "column 99, row 0 is outside monitor 0, which has columns 0 to 24 and rows 0 to 9"
         );
+    }
+
+    /// Reads the real wallpaper's colours, and changes nothing.
+    #[test]
+    fn reads_the_real_wallpaper() {
+        let change = plan_theme(ThemeAsk {
+            apps: Some(ModeChoice::Wallpaper),
+            accent: Some(AccentChoice::Wallpaper),
+            ..ThemeAsk::default()
+        });
+        match change {
+            Ok(c) => {
+                assert!(c.plan.apps.is_some());
+                assert!(matches!(c.plan.accent, Some(Accent::Colour(_))));
+                eprintln!("{:?} from {:?}", c.plan, c.wallpaper);
+            }
+            // a desktop with a plain colour has nothing to read
+            Err(SceneError::NoWallpaper) => {}
+            Err(e) => panic!("{e}"),
+        }
     }
 
     /// Reads the real desktop, and changes nothing.
